@@ -5,24 +5,13 @@ on:
     # 每天北京时间 09:00 (UTC 01:00) 和 21:00 (UTC 13:00) 自动更新
     - cron: "0 1,13 * * *"
   workflow_dispatch:
-  push:
-    branches: ["main"]
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
-
-concurrency:
-  group: "pages-and-data"
-  cancel-in-progress: false
 
 jobs:
-  update-and-deploy:
+  update-data:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: 拉取仓库代码
         uses: actions/checkout@v4
@@ -49,15 +38,3 @@ jobs:
           else
             echo "今日数据无变化，跳过提交"
           fi
-
-      - name: 配置 GitHub Pages
-        uses: actions/configure-pages@v5
-
-      - name: 打包静态站点文件
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: "."
-
-      - name: 部署到 GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
