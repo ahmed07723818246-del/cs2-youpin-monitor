@@ -623,12 +623,13 @@ def fetch_csqaq_7d_volume_chart(
 ) -> tuple[int, int] | None:
     """调用 CSQAQ /api/v1/info/chart 拉取单件饰品近7天 Steam 真实日成交量并求和。"""
     url = "https://api.csqaq.com/api/v1/info/chart"
-    str_mode = bool(use_str_params[0]) if use_str_params else False
+    # 官方示例使用字符串格式 good_id & period（如 "7310", "7"）
+    str_mode = True if use_str_params is None else bool(use_str_params[0])
 
-    def _request(as_str: bool) -> dict[str, Any]:
+    def _request(as_str: bool, period_days: int = 7) -> tuple[dict[str, Any], str]:
         time.sleep(1.1)
         gid_val: Any = str(csqaq_id) if as_str else (int(csqaq_id) if str(csqaq_id).isdigit() else str(csqaq_id))
-        period_val: Any = "7" if as_str else 7
+        period_val: Any = str(period_days) if as_str else period_days
         _, raw_text = http_post_json(
             url,
             headers=headers,
@@ -641,107 +642,119 @@ def fetch_csqaq_7d_volume_chart(
             },
             timeout=18,
         )
-        return json.loads(raw_text)
+        return json.loads(raw_text), raw_text
 
     payload: dict[str, Any] = {}
+    raw_sample = ""
     last_err = ""
     try:
-        payload = _request(str_mode)
-        if payload.get("code") != 200 and not str_mode:
-            if debug_log:
-                print(f"[CSQAQ] chart int模式返回: code={payload.get('code')} msg={payload.get('msg')}，尝试str模式")
-            payload = _request(True)
-            if payload.get("code") == 200 and use_str_params is not None:
-                use_str_params[0] = True
+        payload, raw_sample = _request(str_mode, 7)
+        md = (payload.get("data") or {}).get("main_data") if isinstance(payload.get("data"), dict) else None
+        if (payload.get("code") != 200 or not md) and debug_log:
+            print(f"[CSQAQ] chart 首次模式(str={str_mode}) id={csqaq_id} 返回: {raw_sample[:240]}")
+        if payload.get("code") != 200 or not md:
+            alt_payload, alt_raw = _request(not str_mode, 7)
+            alt_md = (alt_payload.get("data") or {}).get("main_data") if isinstance(alt_payload.get("data"), dict) else None
+            if alt_payload.get("code") == 200 and alt_md:
+                payload, raw_sample = alt_payload, alt_raw
+                if use_str_params is not None:
+                    use_str_params[0] = not str_mode
+            elif debug_log:
+                print(f"[CSQAQ] chart 备用模式(str={not str_mode}) id={csqaq_id} 返回: {alt_raw[:240]}")
     except Exception as exc:
         last_err = str(exc)
-        if not str_mode:
-            try:
-                payload = _request(True)
-                if payload.get("code") == 200 and use_str_params is not None:
-                    use_str_params[0] = True
-                last_err = ""
-            except Exception as exc2:
-                last_err = str(exc2)
 
     if last_err or payload.get("code") != 200:
         if debug_log:
-            print(f"[CSQAQ] chart 探测失败 id={csqaq_id}: err={last_err} payload={str(payload)[:200]}")
+            print(f"[CSQAQ] chart 探测失败 id={csqaq_id}: err={last_err} payload={raw_sample[:200]}")
         return None
     main_data = (payload.get("data") or {}).get("main_data")
     if not isinstance(main_data, list):
         if debug_log:
-            print(f"[CSQAQ] chart 无 main_data id={csqaq_id}: keys={list((payload.get('data') or {}).keys())}")
+            print(f"[CSQAQ] chart 无 main_data id={csqaq_id}: raw={raw_sample[:240]}")
         return None
     nums = [v for v in (_safe_int_val(x) for x in main_data) if v is not None]
     if debug_log:
-        print(f"[CSQAQ] chart 首条实测成功 id={csqaq_id}: 原始点数={len(nums)} | 近7天={nums[-7:]}")
+        print(f"[CSQAQ] chart 实测 id={csqaq_id}: 原始点数={len(nums)} | 近7天={nums[-7:]} | 求和={sum(nums[-7:]) if nums else 0}")
     if not nums:
         return (0, 0)
     last7 = nums[-7:]
     return (sum(last7), last7[-1])
 
 
-def fetch_csqaq_daily_volume_map(headers: dict[str, str], max_pages: int = 8) -> tuple[dict[str, int], bool]:
-    """用 get_rank_list (page_size=500) 按 Steam 日成交量倒序扫榜，快速获取全市场前 4,000 件活跃饰品的真实日成交量。"""
+def fetch_csqaq_daily_volume_map(headers: dict[str, str]) -> tuple[dict[str, int], bool]:
+    """用 get_rank_list (page_size=500) 按 Steam 日成交量倒序分类+全网扫榜，覆盖刀/手套/探员与高价活跃饰品。"""
     url = "https://api.csqaq.com/api/v1/info/get_rank_list"
     vol_map: dict[str, int] = {}
     reached_low = False
 
-    for page in range(1, max_pages + 1):
-        time.sleep(1.1)
-        try:
-            _, raw_text = http_post_json(
-                url,
-                headers=headers,
-                payload={
-                    "page_index": page,
-                    "page_size": 500,
-                    "show_recently_price": False,
-                    "filter": {
-                        "排序": ["成交量_Steam日成交量"],
+    # 分类精准扫榜（避免 0.05 元垃圾箱子/贴纸挤占分页）+ 过滤低价后的全网扫榜
+    sweep_plans: list[tuple[str, dict[str, Any], int]] = [
+        ("刀具成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_匕首"], "价格最低价": 100, "在售最少": 3}, 4),
+        ("手套成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_手套"], "价格最低价": 100, "在售最少": 3}, 2),
+        ("探员成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_探员"], "价格最低价": 5}, 1),
+        ("全网5元以上成交榜", {"排序": ["成交量_Steam日成交量"], "价格最低价": 5, "在售最少": 3}, 12),
+    ]
+
+    for plan_name, flt, max_pages in sweep_plans:
+        plan_count = 0
+        plan_min: int | None = None
+        for page in range(1, max_pages + 1):
+            time.sleep(1.1)
+            try:
+                _, raw_text = http_post_json(
+                    url,
+                    headers=headers,
+                    payload={
+                        "page_index": page,
+                        "page_size": 500,
+                        "show_recently_price": False,
+                        "filter": flt,
                     },
-                },
-                timeout=30,
-            )
-            payload = json.loads(raw_text)
-            msg = str(payload.get("msg") or "").strip()
-            rows = (payload.get("data") or {}).get("data") or []
-            if not rows:
-                reached_low = True
-                break
-
-            page_min: int | None = None
-            sample_vals: list[int] = []
-            for r in rows:
-                gid = str(r.get("id") or "")
-                if not gid:
-                    continue
-                v: int | None = None
-                for key in (msg, "turnover_number", "steam_turnover_number", "steam_volume", "volume"):
-                    if key and key in r:
-                        v = _safe_int_val(r.get(key))
-                        if v is not None:
-                            break
-                if v is not None:
-                    vol_map[gid] = v
-                    page_min = v if page_min is None else min(page_min, v)
-                    if len(sample_vals) < 3:
-                        sample_vals.append(v)
-
-            if page == 1:
-                extra_keys = f" | row0_keys={list(rows[0].keys())[:15]}" if not sample_vals else ""
-                print(f"[CSQAQ] Steam日成交量扫榜第1页: msg={msg} | 返回={len(rows)}条 | 头部日成交={sample_vals}{extra_keys}")
-                if not sample_vals:
+                    timeout=30,
+                )
+                payload = json.loads(raw_text)
+                msg = str(payload.get("msg") or "").strip()
+                rows = (payload.get("data") or {}).get("data") or []
+                if not rows:
+                    if plan_name == "全网5元以上成交榜":
+                        reached_low = True
                     break
-            if len(rows) < 500 or (page_min is not None and page_min <= 1):
-                reached_low = True
-                break
-        except Exception as exc:
-            print(f"[CSQAQ] Steam日成交量扫榜第 {page} 页异常: {exc}")
-            break
 
-    print(f"[CSQAQ] Steam日成交量扫榜完成：覆盖 {len(vol_map)} 件活跃饰品 (触底={reached_low})")
+                page_min: int | None = None
+                sample_vals: list[int] = []
+                for r in rows:
+                    gid = str(r.get("id") or "")
+                    if not gid:
+                        continue
+                    v: int | None = None
+                    for key in (msg, "turnover_number", "steam_turnover_number", "steam_volume", "volume"):
+                        if key and key in r:
+                            v = _safe_int_val(r.get(key))
+                            if v is not None:
+                                break
+                    if v is not None:
+                        vol_map[gid] = v
+                        plan_count += 1
+                        page_min = v if page_min is None else min(page_min, v)
+                        plan_min = v if plan_min is None else min(plan_min, v)
+                        if len(sample_vals) < 3:
+                            sample_vals.append(v)
+
+                if page == 1:
+                    print(f"[CSQAQ] [{plan_name}] 第1页: msg={msg} | 返回={len(rows)}条 | 头部成交={sample_vals}")
+                    if not sample_vals:
+                        break
+                if len(rows) < 500 or (page_min is not None and page_min <= 1):
+                    if plan_name == "全网5元以上成交榜":
+                        reached_low = True
+                    break
+            except Exception as exc:
+                print(f"[CSQAQ] [{plan_name}] 第 {page} 页异常: {exc}")
+                break
+        print(f"[CSQAQ] [{plan_name}] 扫描完毕：命中 {plan_count} 条 | 最低成交={plan_min}")
+
+    print(f"[CSQAQ] Steam成交量全网扫榜完成：去重覆盖 {len(vol_map)} 件活跃饰品 (触底={reached_low})")
     return vol_map, reached_low
 
 
@@ -785,14 +798,14 @@ def enrich_7d_volumes(
     records: list[dict[str, Any]],
     cloud_watchlist: list[dict[str, Any]],
 ) -> tuple[int, int]:
-    """为榜单与云端自选补充真实近7天成交量（优先走 CSQAQ /api/v1/info/chart 精确求和 + 24h 缓存 + 日成交扫榜兜底）。"""
+    """为榜单与云端自选补充真实近7天成交量（优先走 CSQAQ /api/v1/info/chart 精确求和 + 24h 缓存 + 分类/全网扫榜覆盖）。"""
     t_str = today_str()
     recent_cutoff = (now_bj().date() - datetime.timedelta(days=2)).isoformat()
     week_cutoff = (now_bj().date() - datetime.timedelta(days=7)).isoformat()
     cache = load_volume_cache()
 
-    # 1. 快速全网日成交量扫榜（覆盖前 4,000 件最活跃饰品）
-    daily_map, reached_low = fetch_csqaq_daily_volume_map(headers, max_pages=8)
+    # 1. 分类 + 全网过滤低价后的成交量扫榜（覆盖刀/手套/探员 + 全网5元以上最活跃6,000件）
+    daily_map, reached_low = fetch_csqaq_daily_volume_map(headers)
 
     all_items = list(cloud_watchlist) + list(records)
     by_cid: dict[str, list[dict[str, Any]]] = {}
@@ -810,7 +823,7 @@ def enrich_7d_volumes(
             daily[t_str] = 0
             entry["vol1d"] = 0
 
-    # 2. 按展示优先级排队，对今日尚未拉取过精确 7 日成交图表的头部饰品调用 /api/v1/info/chart（严格限时 MAX_CHART_SECONDS）
+    # 2. 先挑 1 件高流动性活跃饰品验证 /api/v1/info/chart 精确7日成交是否有效，再按优先级批量拉取
     priority_cids: list[str] = []
     seen_cids: set[str] = set()
 
@@ -820,6 +833,15 @@ def enrich_7d_volumes(
             if cid and cid not in seen_cids:
                 seen_cids.add(cid)
                 priority_cids.append(cid)
+
+    # 先放 1 件已确认高活跃的饰品用于实测校准 chart 接口
+    liquid_items = sorted(
+        [r for r in records if daily_map.get(str(r.get("csqaqId") or ""), 0) >= 20],
+        key=lambda r: daily_map.get(str(r.get("csqaqId") or ""), 0),
+        reverse=True,
+    )
+    if liquid_items:
+        _enqueue(liquid_items[:2])
 
     _enqueue(cloud_watchlist)
     sorted_desc = sorted(records, key=_item_daily_pct, reverse=True)
@@ -832,25 +854,31 @@ def enrich_7d_volumes(
         _enqueue(sorted(cat_items, key=_item_daily_pct)[:15])
     _enqueue(records)
 
-    use_str_params = [False]
+    use_str_params = [True]
     fetched_now = 0
     attempts = 0
     consec_fails = 0
     start_ts = time.monotonic()
 
+    # 若首条高活跃校准样本 chart 仍返回 0，则说明 CSQAQ 免费端该字段暂未开放图表明细，直接采用高覆盖扫榜数据避免浪费时间
+    chart_supported = True
     for cid in priority_cids:
-        if attempts >= MAX_CHART_VOL_FETCH:
+        if not chart_supported or attempts >= MAX_CHART_VOL_FETCH:
             break
         if time.monotonic() - start_ts >= MAX_CHART_SECONDS:
             print(f"[CSQAQ] 达到近7天图表时间预算 ({MAX_CHART_SECONDS}s)，本次已精确拉取 {fetched_now} 件，其余将在后续2小时周期自动补全")
             break
         entry = cache.get(cid) or {}
-        if entry.get("date") == t_str and entry.get("vol7d") is not None:
+        if entry.get("date") == t_str and entry.get("vol7d") is not None and entry.get("vol7d", 0) > 0:
             continue
         attempts += 1
         res = fetch_csqaq_7d_volume_chart(headers, cid, use_str_params=use_str_params, debug_log=(attempts <= 2))
         if res is not None:
             v7, v1 = res
+            if attempts == 1 and daily_map.get(cid, 0) >= 20 and v7 == 0:
+                print(f"[CSQAQ] 校准样本 id={cid} 日成交={daily_map[cid]} 但 chart 返回空，跳过 chart 明细、改用全网扫榜成交量")
+                chart_supported = False
+                break
             entry = cache.setdefault(cid, {})
             entry["vol7d"] = v7
             entry["vol1d"] = daily_map.get(cid, v1)
@@ -861,10 +889,10 @@ def enrich_7d_volumes(
         else:
             consec_fails += 1
             if consec_fails >= 3:
-                print(f"[CSQAQ] /api/v1/info/chart 连续失败 {consec_fails} 次，中止本轮精确图表拉取并回退日成交扫榜")
+                print(f"[CSQAQ] /api/v1/info/chart 连续失败 {consec_fails} 次，中止本轮精确图表拉取并回退成交量扫榜")
                 break
 
-    # 3. 回填到每一条记录
+    # 3. 回填到每一条记录（若某项曾被写入 0 但实际在 daily_map 里有活跃成交，则自动纠正）
     exact_count = 0
     est_count = 0
     for cid, items_list in by_cid.items():
@@ -873,11 +901,13 @@ def enrich_7d_volumes(
         src = ""
         v1 = entry.get("vol1d")
 
-        if entry.get("vol7d") is not None and entry.get("date", "") >= recent_cutoff:
-            v7 = int(entry["vol7d"])
-            src = "chart"
-            exact_count += 1
-        else:
+        if entry.get("vol7d") is not None and entry.get("date", "") >= recent_cutoff and (entry["vol7d"] > 0 or not daily_map.get(cid)):
+            if chart_supported or entry["vol7d"] > 0:
+                v7 = int(entry["vol7d"])
+                src = "chart"
+                exact_count += 1
+
+        if v7 is None:
             daily = entry.get("daily") or {}
             week_vals = [int(v) for d, v in daily.items() if d >= week_cutoff and v is not None]
             if len(week_vals) >= 4:
@@ -886,6 +916,12 @@ def enrich_7d_volumes(
                 exact_count += 1
             elif v1 is not None:
                 v7 = int(v1) * 7
+                src = "est"
+                est_count += 1
+            else:
+                # 未进入全网 6,000 件 5元以上成交榜且未进刀/手套/探员榜 -> 极低成交（近7天<=3件风险）
+                v7 = 0
+                v1 = 0
                 src = "est"
                 est_count += 1
 
