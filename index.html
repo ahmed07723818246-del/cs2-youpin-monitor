@@ -409,6 +409,10 @@
             <div id="filterMatchSummary" class="muted tabular" style="font-size:12px;">当前筛选命中 -- 件</div>
           </div>
 
+          <div id="catQuickBar" class="toolbar-row" style="justify-content:flex-start;gap:6px;">
+            <!-- 动态渲染各品类快捷切换标签（含各品类独立 Top 50 件数） -->
+          </div>
+
           <div class="toolbar-row">
             <input id="rankSearch" class="input input-grow" type="text" placeholder="搜索饰品名称（如：蝴蝶刀、二西莫夫、迈阿密...）" oninput="renderTop50()" />
             <select id="rankCat" class="select" onchange="renderTop50()">
@@ -420,6 +424,7 @@
               <option value="手枪">手枪</option>
               <option value="微冲/霰弹">微冲 / 霰弹</option>
               <option value="印花/箱子">印花 / 箱子</option>
+              <option value="探员">探员</option>
             </select>
             <select id="rankWear" class="select" onchange="renderTop50()">
               <option value="全部">全部磨损</option>
@@ -940,10 +945,37 @@
       return list.slice(0, 50);
     }
 
+    function selectQuickCategory(cat) {
+      document.getElementById('rankCat').value = cat;
+      if (cat === '印花/箱子') {
+        document.getElementById('rankHideStickers').checked = false;
+      }
+      renderTop50();
+    }
+
     function renderTop50() {
-      const all = (cloudData.market || []).map(item => ({ item, st: getStats(item) }));
-      const gainAll = [...all].sort((a, b) => b.st.pct - a.st.pct);
-      const loseAll = [...all].sort((a, b) => a.st.pct - b.st.pct);
+      const marketAll = (cloudData.market || []).map(item => ({ item, st: getStats(item) }));
+      const activeCat = document.getElementById('rankCat').value;
+
+      // 渲染品类快捷切换条（显示每个品类独立抓回的件数）
+      const catCounts = {};
+      marketAll.forEach(({ item }) => {
+        catCounts[item.category] = (catCounts[item.category] || 0) + 1;
+      });
+      const catOrder = ['全部', '刀具', '手套', '步枪', '狙击枪', '手枪', '微冲/霰弹', '印花/箱子', '探员'];
+      const quickBar = document.getElementById('catQuickBar');
+      if (quickBar) {
+        quickBar.innerHTML = catOrder.map(c => {
+          const cnt = c === '全部' ? marketAll.length : (catCounts[c] || 0);
+          const isAct = activeCat === c;
+          return `<button class="btn btn-sm ${isAct ? 'btn-primary' : ''}" onclick="selectQuickCategory('${c}')">${c} <span style="opacity:.78;">(${cnt})</span></button>`;
+        }).join('');
+      }
+
+      // KPI 随所选品类联动（选“刀具”就看刀具涨幅第一/跌幅第一与刀具 Top 50 均幅！）
+      const scopeList = activeCat === '全部' ? marketAll : marketAll.filter(x => x.item.category === activeCat);
+      const gainAll = [...scopeList].sort((a, b) => b.st.pct - a.st.pct);
+      const loseAll = [...scopeList].sort((a, b) => a.st.pct - b.st.pct);
 
       if (gainAll[0]) {
         const g = gainAll[0];
@@ -951,6 +983,9 @@
         const el = document.getElementById('kpiMaxGainVal');
         el.textContent = `+${g.st.pct.toFixed(2)}% · ${fmtMoney(g.st.latest.youpinSell)}`;
         el.className = `kpi-sub tabular ${deltaClass(g.st.delta)}`;
+      } else {
+        document.getElementById('kpiMaxGainName').textContent = '--';
+        document.getElementById('kpiMaxGainVal').textContent = '--';
       }
       if (loseAll[0]) {
         const l = loseAll[0];
@@ -958,21 +993,26 @@
         const el = document.getElementById('kpiMaxDropVal');
         el.textContent = `${l.st.pct.toFixed(2)}% · ${fmtMoney(l.st.latest.youpinSell)}`;
         el.className = `kpi-sub tabular ${deltaClass(l.st.delta)}`;
+      } else {
+        document.getElementById('kpiMaxDropName').textContent = '--';
+        document.getElementById('kpiMaxDropVal').textContent = '--';
       }
 
-      const g50 = gainAll.slice(0, 50), l50 = loseAll.slice(0, 50);
-      const avgG = g50.reduce((s, x) => s + x.st.pct, 0) / Math.max(1, g50.length);
-      const avgL = l50.reduce((s, x) => s + x.st.pct, 0) / Math.max(1, l50.length);
+      const g50 = gainAll.filter(x => x.st.pct > 0).slice(0, 50);
+      const l50 = loseAll.filter(x => x.st.pct < 0).slice(0, 50);
+      const avgG = g50.length ? g50.reduce((s, x) => s + x.st.pct, 0) / g50.length : 0;
+      const avgL = l50.length ? l50.reduce((s, x) => s + x.st.pct, 0) / l50.length : 0;
 
+      const catTag = activeCat === '全部' ? '全网' : activeCat;
       const agEl = document.getElementById('kpiAvgGain');
       agEl.textContent = `${avgG >= 0 ? '+' : ''}${avgG.toFixed(2)}%`;
       agEl.className = `kpi-value tabular ${deltaClass(avgG)}`;
-      document.getElementById('kpiGainCount').textContent = `收录中 ${all.filter(x => x.st.pct > 0).length} 件上涨`;
+      document.getElementById('kpiGainCount').textContent = `${catTag}独立池共 ${scopeList.filter(x => x.st.pct > 0).length} 件上涨`;
 
       const alEl = document.getElementById('kpiAvgDrop');
       alEl.textContent = `${avgL >= 0 ? '+' : ''}${avgL.toFixed(2)}%`;
       alEl.className = `kpi-value tabular ${deltaClass(avgL)}`;
-      document.getElementById('kpiDropCount').textContent = `收录中 ${all.filter(x => x.st.pct < 0).length} 件下跌`;
+      document.getElementById('kpiDropCount').textContent = `${catTag}独立池共 ${scopeList.filter(x => x.st.pct < 0).length} 件下跌`;
 
       const ranked = getFilteredTop50();
       const tbody = document.getElementById('top50Body');

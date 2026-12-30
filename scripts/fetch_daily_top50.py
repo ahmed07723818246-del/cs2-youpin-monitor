@@ -86,6 +86,8 @@ def infer_category(name: str, raw_type: str = "") -> str:
         return "手枪"
     if any(k in text for k in ["MP9", "MAC-10", "UMP-45", "P90", "MP7", "PP-野牛", "MP5", "XM1014", "MAG-7", "新星", "霰弹", "M249", "内格夫", "微型冲锋枪", "机枪"]):
         return "微冲/霰弹"
+    if any(k in text for k in ["探员", "反恐精英", "恐怖分子", "精英分子", "海军", "海豹", "指挥官", "博士", "达里尔", "迈阿密", "萨利"]):
+        return "探员"
     return "印花/箱子"
 
 
@@ -351,17 +353,27 @@ def extract_row_rate(g: dict[str, Any]) -> float:
 def fetch_csqaq_rank_batch(
     headers: dict[str, str],
     sort_key: str,
-    pages: int = 2,
+    pages: int = 1,
     min_price: float = 5,
-    min_sell_num: int = 20,
+    min_sell_num: int = 10,
+    type_filter: list[str] | None = None,
+    label: str = "全部",
 ) -> tuple[str, list[dict[str, Any]]]:
-    """按 CSQAQ 官方全市场排序键拉取前 pages*50 条真实排行数据。"""
+    """按 CSQAQ 官方全市场或指定品类排序键拉取前 pages*50 条真实排行数据。"""
     url = "https://api.csqaq.com/api/v1/info/get_rank_list"
     rows_out: list[dict[str, Any]] = []
     matched_msg = ""
 
     for page in range(1, pages + 1):
-        time.sleep(1.15)
+        time.sleep(1.12)
+        flt: dict[str, Any] = {
+            "排序": [sort_key],
+            "价格最低价": min_price,
+            "在售最少": min_sell_num,
+        }
+        if type_filter:
+            flt["类型"] = type_filter
+
         try:
             _, raw_text = http_post_json(
                 url,
@@ -370,11 +382,7 @@ def fetch_csqaq_rank_batch(
                     "page_index": page,
                     "page_size": 50,
                     "show_recently_price": False,
-                    "filter": {
-                        "排序": [sort_key],
-                        "价格最低价": min_price,
-                        "在售最少": min_sell_num,
-                    },
+                    "filter": flt,
                 },
                 timeout=25,
             )
@@ -383,20 +391,20 @@ def fetch_csqaq_rank_batch(
             rows = (payload.get("data") or {}).get("data") or []
             if page == 1:
                 matched_msg = msg
-                sample_rates = [round(extract_row_rate(r), 2) for r in rows[:4]]
-                print(f"[CSQAQ] {sort_key} (≥¥{min_price}, 在售≥{min_sell_num}) | msg={msg} | 第1页={len(rows)}条 | 样本={sample_rates}")
+                sample_rates = [round(extract_row_rate(r), 2) for r in rows[:3]]
+                print(f"[CSQAQ] [{label}] {sort_key} | msg={msg} | 返回={len(rows)}条 | 样本={sample_rates}")
             if not rows:
                 break
             rows_out.extend(rows)
         except Exception as exc:
-            print(f"[CSQAQ] {sort_key} 第 {page} 页请求异常: {exc}")
+            print(f"[CSQAQ] [{label}] {sort_key} 第 {page} 页请求异常: {exc}")
             break
 
     return matched_msg, rows_out
 
 
 def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], int, str]:
-    """从 CSQAQ 免费开放排行榜 API 由服务端全市场（2万+饰品）直接排序提取真实每日涨幅/跌幅 Top 50。"""
+    """从 CSQAQ 免费开放排行榜 API 分别对全市场及 8 大细分品类各自拉取真正的每日涨幅 Top 50 与跌幅 Top 50。"""
     headers = {"ApiToken": api_token, "Content-Type": "application/json"}
 
     # 1. 自动绑定当前云端运行 IP 到白名单
@@ -411,36 +419,64 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     except Exception as exc:
         print(f"[CSQAQ] 自动绑定 IP 提示（继续尝试拉取）: {exc}")
 
-    # 2. 使用 CSQAQ 官方文档确认的全市场服务端排序键（直接对全网所有 CS2 饰品排序，不漏任何暴涨暴跌饰品！）
-    queries = [
-        # 全市场 1日涨幅百分比 Top 100（过滤低于5元或无流动性冷门件）
-        ("价格_价格上升(百分比)_近1天", 2, MIN_PRICE, MIN_SELL_NUM),
-        # 全市场 1日跌幅百分比 Top 100
-        ("价格_价格下降(百分比)_近1天", 2, MIN_PRICE, MIN_SELL_NUM),
-        # 中高端饰品（≥¥200）1日涨幅 & 跌幅 Top 50，保证用户筛高价位时同样饱满
-        ("价格_价格上升(百分比)_近1天", 1, 200, 15),
-        ("价格_价格下降(百分比)_近1天", 1, 200, 15),
-        # 全市场 1日涨跌金额（¥）Top 50，确保高价刀具/手套大幅波动一件不漏
-        ("价格_价格上升(金额)_近1天", 1, 100, 10),
-        ("价格_价格下降(金额)_近1天", 1, 100, 10),
+    # 2. 全市场 + 8大品类各自独立的 1日涨幅 Top 50 & 1日跌幅 Top 50 查询计划
+    #    每个品类都由 CSQAQ 服务端直接从全库排序，确保切换任意品类都能看到该品类真正的涨跌幅前 50！
+    category_plans: list[tuple[str, list[str] | None, float, int]] = [
+        ("全部", None, MIN_PRICE, MIN_SELL_NUM),
+        ("刀具", ["不限_匕首"], 100, 5),
+        ("手套", ["不限_手套"], 100, 5),
+        ("步枪", ["AK-47", "M4A1 消音版", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔AR"], 5, 10),
+        ("狙击枪", ["AWP", "SSG 08", "SCAR-20", "G3SG1"], 5, 10),
+        ("手枪", ["不限_手枪"], 5, 10),
+        ("微冲/霰弹", ["不限_微型冲锋枪", "XM1014", "MAG-7", "截短霰弹枪", "新星", "M249", "内格夫"], 5, 10),
+        ("印花/箱子", ["不限_武器箱", "印花", "音乐盒", "收藏品", "布章", "通行证"], 5, 20),
+        ("探员", ["不限_探员"], 5, 5),
     ]
 
-    raw_list: list[dict[str, Any]] = []
+    tagged_rows: list[tuple[str | None, dict[str, Any]]] = []
     matched_cols: list[str] = []
-    for sort_key, pages, min_p, min_n in queries:
-        msg, rows = fetch_csqaq_rank_batch(headers, sort_key, pages=pages, min_price=min_p, min_sell_num=min_n)
+
+    for cat_label, type_filter, min_p, min_n in category_plans:
+        forced_cat = None if cat_label == "全部" else cat_label
+        for sort_key in ("价格_价格上升(百分比)_近1天", "价格_价格下降(百分比)_近1天"):
+            msg, rows = fetch_csqaq_rank_batch(
+                headers,
+                sort_key,
+                pages=1,
+                min_price=min_p,
+                min_sell_num=min_n,
+                type_filter=type_filter,
+                label=cat_label,
+            )
+            if msg:
+                matched_cols.append(msg)
+            for r in rows:
+                tagged_rows.append((forced_cat, r))
+
+    # 额外补充全市场 1日涨跌金额（¥）Top 50，确保高价饰品大额波动同步覆盖
+    for sort_key in ("价格_价格上升(金额)_近1天", "价格_价格下降(金额)_近1天"):
+        msg, rows = fetch_csqaq_rank_batch(
+            headers,
+            sort_key,
+            pages=1,
+            min_price=100,
+            min_sell_num=5,
+            type_filter=None,
+            label="全网金额",
+        )
         if msg:
             matched_cols.append(msg)
-        raw_list.extend(rows)
+        for r in rows:
+            tagged_rows.append((None, r))
 
-    if not raw_list:
+    if not tagged_rows:
         raise RuntimeError("CSQAQ /api/v1/info/get_rank_list 未返回有效数据，请检查 ApiToken 权限与频率限制")
 
     t_str = today_str()
     y_str = (now_bj().date() - datetime.timedelta(days=1)).isoformat()
     by_id: dict[str, dict[str, Any]] = {}
 
-    for g in raw_list:
+    for forced_cat, g in tagged_rows:
         sell = round2(g.get("yyyp_sell_price") or g.get("buff_sell_price") or g.get("sell_price") or 0)
         sell_num = int(g.get("yyyp_sell_num") or g.get("buff_sell_num") or 0)
         if sell <= 0:
@@ -451,6 +487,9 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
             continue
         item_id = f"csqaq_{gid}"
         if item_id in by_id:
+            # 如果之前是“全部”查询先写入，后续被具体品类命中时修正为精确品类
+            if forced_cat and by_id[item_id]["category"] != forced_cat:
+                by_id[item_id]["category"] = forced_cat
             continue
 
         name = str(g.get("name") or "").strip()
@@ -461,7 +500,7 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
         if not wear and "(" in name and ")" in name:
             wear = name.split("(")[-1].rstrip(")").strip()
         hash_name = str(g.get("market_hash_name") or "")
-        cat = infer_category(name, str(g.get("type_localized_name") or ""))
+        cat = forced_cat or infer_category(name, str(g.get("type_localized_name") or ""))
         rarity = infer_rarity(cat, sell)
 
         rate = extract_row_rate(g)
@@ -514,8 +553,11 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
         }
 
     records = list(by_id.values())
-    scope_desc = "全市场服务端直排（CSQAQ 全库2万+饰品，按1日涨跌幅%与涨跌额¥多维抓取）"
-    print(f"[CSQAQ] 全市场服务端排序完成：命中字段={sorted(set(matched_cols))} | 去重收录 {len(records)} 件头部异动饰品")
+    cat_counts: dict[str, int] = {}
+    for r in records:
+        cat_counts[r["category"]] = cat_counts.get(r["category"], 0) + 1
+    scope_desc = "全市场 + 8大品类各自独立服务端直排 Top 50（刀具/手套/步枪/狙击枪/手枪/微冲霰弹/印花箱子/探员全覆盖）"
+    print(f"[CSQAQ] 全品类独立 Top 50 抓取完成：共去重收录 {len(records)} 件 | 分类统计={cat_counts}")
     return records, len(records), scope_desc
 
 
