@@ -243,6 +243,7 @@
     .src-tag.demo { border-color: var(--warn-border); color: var(--warn); background: var(--warn-bg); }
     .src-tag.st { border-color: rgba(249, 115, 22, 0.45); color: #f97316; background: rgba(249, 115, 22, 0.12); font-weight: 600; }
     .src-tag.sv { border-color: rgba(234, 179, 8, 0.45); color: #eab308; background: rgba(234, 179, 8, 0.12); font-weight: 600; }
+    .src-tag.warn { border-color: rgba(239, 68, 68, 0.45); color: #ef4444; background: rgba(239, 68, 68, 0.12); font-weight: 600; }
     .search-results-box {
       margin-top: 8px; border: 1px solid var(--border); border-radius: 10px;
       background: var(--bg); max-height: 280px; overflow-y: auto;
@@ -470,6 +471,13 @@
               <input id="rankMinPrice" class="input tabular" style="width:86px;" type="number" min="0" step="1" placeholder="最低 ¥" oninput="renderTop50()" />
               <span class="muted">~</span>
               <input id="rankMaxPrice" class="input tabular" style="width:86px;" type="number" min="0" step="1" placeholder="最高 ¥" oninput="renderTop50()" />
+              <select id="rankMinVol7d" class="select" onchange="renderTop50()">
+                <option value="0">近7天成交：不限</option>
+                <option value="5">近7天成交 ≥ 5 件</option>
+                <option value="15">近7天成交 ≥ 15 件</option>
+                <option value="50">近7天成交 ≥ 50 件</option>
+                <option value="200">近7天成交 ≥ 200 件</option>
+              </select>
               <select id="rankMinSell" class="select" onchange="renderTop50()">
                 <option value="0">在售量：不限</option>
                 <option value="20">在售 ≥ 20 件</option>
@@ -484,6 +492,10 @@
                 <option value="10">幅度 ≥ 10%</option>
                 <option value="20">幅度 ≥ 20%</option>
               </select>
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;color:var(--text);" title="自动过滤近7天成交≤3件、无求购单，或悠悠售价明显虚高于BUFF/求购价的冷门虚标饰品">
+                <input id="rankHideFakeAsk" type="checkbox" onchange="renderTop50()" />
+                <span>🛡️ 过滤疑似虚标</span>
+              </label>
               <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;color:var(--text);">
                 <input id="rankHideStickers" type="checkbox" onchange="renderTop50()" />
                 <span>排除印花/箱子</span>
@@ -503,13 +515,14 @@
                 <th class="text-right hide-sm">昨日参考价</th>
                 <th class="text-right">悠悠今日底价</th>
                 <th class="text-right">日涨跌幅 / 涨跌额</th>
-                <th class="text-right hide-md">在售量</th>
+                <th class="text-right hide-sm" title="Steam 全球市场近 7 天真实成交量（CSQAQ 官方统计，带 ~ 为按日成交估算）">近7天成交</th>
+                <th class="text-right hide-md">在售 / 求购</th>
                 <th class="text-center hide-md">近7日趋势</th>
                 <th class="text-right">操作</th>
               </tr>
             </thead>
             <tbody id="top50Body" class="tabular">
-              <tr><td colspan="9" class="text-center muted" style="padding:36px;">正在加载行情数据...</td></tr>
+              <tr><td colspan="10" class="text-center muted" style="padding:36px;">正在加载行情数据...</td></tr>
             </tbody>
           </table>
         </div>
@@ -974,11 +987,52 @@
       document.getElementById('rankPrice').value = 'all';
       document.getElementById('rankMinPrice').value = '';
       document.getElementById('rankMaxPrice').value = '';
+      document.getElementById('rankMinVol7d').value = '0';
       document.getElementById('rankMinSell').value = '0';
       document.getElementById('rankMinPct').value = '0';
+      document.getElementById('rankHideFakeAsk').checked = false;
       document.getElementById('rankHideStickers').checked = false;
       stattrakFilter = 'all';
       renderTop50();
+    }
+
+    function getFakeAskReasons(item, st) {
+      const reasons = [];
+      if (typeof item.vol7d === 'number' && item.vol7d <= 3) {
+        reasons.push(`近7天仅${item.vol7d}件成交`);
+      }
+      if (st.latest.buffSell > 0 && st.latest.youpinSell > st.latest.buffSell * 1.30) {
+        const diff = Math.round((st.latest.youpinSell / st.latest.buffSell - 1) * 100);
+        reasons.push(`比BUFF虚高+${diff}%`);
+      }
+      if (typeof item.buyNum === 'number' && item.buyNum === 0 && st.latest.youpinSell >= 20) {
+        reasons.push('悠悠无求购单');
+      } else if (st.latest.youpinBuy > 0 && st.latest.youpinSell > st.latest.youpinBuy * 1.45) {
+        const spread = Math.round((st.latest.youpinSell / st.latest.youpinBuy - 1) * 100);
+        reasons.push(`比最高求购价高+${spread}%`);
+      }
+      return reasons;
+    }
+
+    function formatVol7dHtml(item) {
+      if (typeof item.vol7d !== 'number') {
+        return `<div class="muted">--</div><div style="font-size:11px;opacity:.75;">待同步</div>`;
+      }
+      const isEst = item.vol7dSource === 'est';
+      const prefix = isEst && item.vol7d > 0 ? '~' : '';
+      const style = item.vol7d <= 3
+        ? 'color:#ef4444;font-weight:700;'
+        : (item.vol7d >= 50 ? 'color:var(--live);font-weight:700;' : 'font-weight:600;');
+      const tip = isEst
+        ? '按 CSQAQ Steam 日成交量估算，精确近 7 天数据将随定时任务自动补全'
+        : 'CSQAQ Steam 官方近 7 天真实成交量总和';
+      const sub = typeof item.vol1d === 'number'
+        ? `24h ${item.vol1d}件`
+        : (isEst ? '日成交估算' : '官方7日实测');
+      return `
+        <div style="${style}" title="${tip}">${prefix}${item.vol7d} 件</div>
+        <div class="muted" style="font-size:11px;">${sub}</div>
+      `;
     }
 
     function onCategoryDropdownChange() {
@@ -1007,8 +1061,10 @@
       const wear = document.getElementById('rankWear').value;
       const minP = parseFloat(document.getElementById('rankMinPrice').value);
       const maxP = parseFloat(document.getElementById('rankMaxPrice').value);
+      const minVol7d = parseInt(document.getElementById('rankMinVol7d').value, 10) || 0;
       const minSell = parseInt(document.getElementById('rankMinSell').value, 10) || 0;
       const minPct = parseFloat(document.getElementById('rankMinPct').value) || 0;
+      const hideFakeAsk = document.getElementById('rankHideFakeAsk').checked;
       const hideStickers = document.getElementById('rankHideStickers').checked;
 
       let list = (cloudData.market || []).map(item => ({ item, st: getStats(item) }));
@@ -1022,6 +1078,8 @@
         const p = st.latest.youpinSell;
         if (!isNaN(minP) && p < minP) return false;
         if (!isNaN(maxP) && p > maxP) return false;
+        if (minVol7d > 0 && (typeof item.vol7d !== 'number' || item.vol7d < minVol7d)) return false;
+        if (hideFakeAsk && getFakeAskReasons(item, st).length > 0) return false;
         if (minSell > 0 && (item.sellNum || 0) < minSell) return false;
         if (minPct > 0 && Math.abs(st.pct) < minPct) return false;
         if (kw && !`${item.name} ${item.wear} ${item.hashName || ''}`.toLowerCase().includes(kw)) return false;
@@ -1152,7 +1210,7 @@
       const cloudWatchIds = new Set((cloudData.cloudWatchlist || []).map(x => x.id));
       const tbody = document.getElementById('top50Body');
       if (ranked.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="9" class="text-center muted" style="padding:36px;">当前筛选条件下暂无匹配饰品</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="10" class="text-center muted" style="padding:36px;">当前筛选条件下暂无匹配饰品</td></tr>`;
         return;
       }
 
@@ -1167,6 +1225,10 @@
         const stBadge = stType === 'stattrak'
           ? '<span class="src-tag st">暗金 StatTrak™</span>'
           : (stType === 'souvenir' ? '<span class="src-tag sv">纪念品</span>' : '');
+        const fakeReasons = getFakeAskReasons(item, st);
+        const fakeBadge = fakeReasons.length
+          ? `<span class="src-tag warn" title="${esc(fakeReasons.join('；'))}">⚠ 疑似虚标</span>`
+          : '';
         return `
           <tr>
             <td class="text-center"><span class="rank-num ${rank <= 3 ? 'rank-top' : ''}">${rank}</span></td>
@@ -1178,6 +1240,7 @@
                   <div class="item-wear">
                     <span>${esc(item.wear)}</span>
                     ${stBadge}
+                    ${fakeBadge}
                     <span class="src-tag ${isRealRow ? 'live' : 'demo'}">${isRealRow ? esc(src) + ' 实价' : '演示'}</span>
                   </div>
                 </div>
@@ -1190,7 +1253,11 @@
               <div style="font-weight:700;">${sgn}${st.pct.toFixed(2)}%</div>
               <div style="font-size:12px;opacity:.85;">${sgn}${fmtMoney(st.delta)}</div>
             </td>
-            <td class="text-right hide-md muted">${item.sellNum || '--'}</td>
+            <td class="text-right hide-sm">${formatVol7dHtml(item)}</td>
+            <td class="text-right hide-md">
+              <div class="muted">${item.sellNum || '--'} 在售</div>
+              <div class="muted" style="font-size:11px;">${typeof item.buyNum === 'number' ? item.buyNum + ' 求购' : ''}</div>
+            </td>
             <td class="text-center hide-md">${buildSparkline(item.history, st.pct)}</td>
             <td class="text-right" style="white-space:nowrap;">
               <button class="btn btn-sm ${watched ? '' : 'btn-primary'}" onclick="toggleWatch('${item.id}')">
@@ -1501,7 +1568,20 @@
       document.getElementById('dmSub').textContent = `${item.hashName || ''} · 数据来源：${src === '演示' ? '模拟演示数据' : src + ' 真实行情'}`;
 
       const steamRatio = st.latest.steamSell > 0 ? ((st.latest.youpinSell / (st.latest.steamSell * 0.87)) * 100).toFixed(1) + '%' : '--';
+      const fakeReasons = getFakeAskReasons(item, st);
+      const vol7Text = typeof item.vol7d === 'number'
+        ? `${item.vol7dSource === 'est' && item.vol7d > 0 ? '~' : ''}${item.vol7d} 件`
+        : '--';
+      const vol1Text = typeof item.vol1d === 'number' ? `近24h ${item.vol1d} 件` : '等待同步';
+      const riskBanner = fakeReasons.length
+        ? `<div style="margin-bottom:12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(239,68,68,.4);background:rgba(239,68,68,.1);color:#ef4444;font-size:12px;">
+             <strong>⚠ 疑似虚标风险提示：</strong>${esc(fakeReasons.join('；'))}（建议核对近7天成交量与求购价后再判断真实涨跌）
+           </div>`
+        : `<div style="margin-bottom:12px;padding:9px 12px;border-radius:10px;border:1px solid var(--live-border);background:var(--live-bg);color:var(--live);font-size:12px;">
+             <strong>✅ 流动性与价差正常：</strong>未发现明显虚标特征（在售 ${item.sellNum || '--'} 件${typeof item.buyNum === 'number' ? ' / 求购 ' + item.buyNum + ' 单' : ''}）
+           </div>`;
       document.getElementById('dmBody').innerHTML = `
+        ${riskBanner}
         <div class="stat-strip tabular">
           <div class="stat-box">
             <div class="kpi-label">悠悠今日底价</div>
@@ -1509,19 +1589,19 @@
             <div class="${deltaClass(st.delta)}" style="font-size:12px;">${sgn}${fmtMoney(st.delta)} (${sgn}${st.pct.toFixed(2)}%)</div>
           </div>
           <div class="stat-box">
+            <div class="kpi-label">近 7 天成交 (Steam)</div>
+            <div style="font-size:16px;font-weight:700;margin-top:4px;${typeof item.vol7d === 'number' && item.vol7d <= 3 ? 'color:#ef4444;' : ''}">${vol7Text}</div>
+            <div class="muted" style="font-size:12px;">${vol1Text}</div>
+          </div>
+          <div class="stat-box">
             <div class="kpi-label">悠悠求购 / BUFF</div>
             <div style="font-size:15px;font-weight:600;margin-top:4px;">${fmtMoney(st.latest.youpinBuy)}</div>
             <div class="muted" style="font-size:12px;">BUFF ${fmtMoney(st.latest.buffSell)}</div>
           </div>
           <div class="stat-box">
-            <div class="kpi-label">Steam 挂刀比例</div>
+            <div class="kpi-label">Steam 挂刀 / 短租</div>
             <div style="font-size:15px;font-weight:600;margin-top:4px;">${steamRatio}</div>
-            <div class="muted" style="font-size:12px;">Steam ${fmtMoney(st.latest.steamSell)}</div>
-          </div>
-          <div class="stat-box">
-            <div class="kpi-label">短租日租 / 年化</div>
-            <div style="font-size:15px;font-weight:600;margin-top:4px;">${item.dailyLease > 0 ? fmtMoney(item.dailyLease) + '/天' : '--'}</div>
-            <div class="muted" style="font-size:12px;">${st.leaseApr > 0 ? '约 ' + st.leaseApr.toFixed(1) + '% 年化' : '在售 ' + (item.sellNum || '--') + ' 件'}</div>
+            <div class="muted" style="font-size:12px;">${item.dailyLease > 0 ? '日租 ' + fmtMoney(item.dailyLease) + (st.leaseApr > 0 ? ' (' + st.leaseApr.toFixed(1) + '%)' : '') : 'Steam ' + fmtMoney(st.latest.steamSell)}</div>
           </div>
         </div>
         ${buildDetailChart(item.history)}
@@ -1540,10 +1620,12 @@
     function exportCurrentCSV() {
       const ranked = getFilteredTop50();
       const mapTitle = { gainers: '涨幅Top50', losers: '跌幅Top50', amount: '涨跌额Top50', volatile: '振幅Top50' };
-      const headers = ['排名', '饰品名称', '磨损', '数据来源', '品类', '昨日参考价(¥)', '悠悠今日底价(¥)', '日涨跌幅(%)', '日涨跌额(¥)', '在售数量'];
+      const headers = ['排名', '饰品名称', '磨损', '数据来源', '品类', '昨日参考价(¥)', '悠悠今日底价(¥)', '日涨跌幅(%)', '日涨跌额(¥)', '近7天成交量(Steam)', '在售数量', '求购数量', '虚标风险'];
       const rows = ranked.map(({ item, st }, idx) => [
         idx + 1, `"${item.name}"`, `"${item.wear}"`, `"${st.latest.source || '演示'}"`, `"${item.category}"`,
-        st.prev.youpinSell, st.latest.youpinSell, st.pct.toFixed(2), st.delta, item.sellNum || 0
+        st.prev.youpinSell, st.latest.youpinSell, st.pct.toFixed(2), st.delta,
+        typeof item.vol7d === 'number' ? item.vol7d : '', item.sellNum || 0, item.buyNum || 0,
+        `"${getFakeAskReasons(item, st).join('；') || '正常'}"`
       ].join(','));
       const blob = new Blob(['\uFEFF' + [headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a');

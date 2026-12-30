@@ -66,9 +66,11 @@ DATA_DIR = ROOT_DIR / "data"
 LATEST_FILE = DATA_DIR / "latest.json"
 WATCHLIST_FILE = DATA_DIR / "watchlist.json"
 CATALOG_FILE = DATA_DIR / "catalog.json"
+VOLUME_CACHE_FILE = DATA_DIR / "volume_cache.json"
 
 MIN_PRICE = float(os.getenv("MIN_PRICE", "5"))
 MIN_SELL_NUM = int(os.getenv("MIN_SELL_NUM", "10"))
+MAX_CHART_VOL_FETCH = int(os.getenv("MAX_CHART_VOL_FETCH", "200"))
 MAX_HISTORY_DAYS = 30
 
 # 北京时间 UTC+8
@@ -518,6 +520,8 @@ def normalize_csqaq_item(
 ) -> dict[str, Any] | None:
     sell = round2(g.get("yyyp_sell_price") or g.get("buff_sell_price") or g.get("sell_price") or 0)
     sell_num = int(g.get("yyyp_sell_num") or g.get("buff_sell_num") or 0)
+    buy_num = int(g.get("yyyp_buy_num") or g.get("buff_buy_num") or 0)
+    rank_num = int(g.get("rank_num") or 0)
     if sell <= 0:
         return None
 
@@ -544,6 +548,9 @@ def normalize_csqaq_item(
     buff = round2(g.get("buff_sell_price") or sell)
     steam = round2(g.get("steam_sell_price") or sell * 1.3)
     lease = round2(g.get("yyyp_lease_price") or 0)
+
+    raw_vol1d = g.get("turnover_number")
+    vol1d = int(round(float(raw_vol1d))) if raw_vol1d is not None and str(raw_vol1d).strip() != "" else None
 
     prev_item = existing_by_id.get(item_id)
     history = list(prev_item.get("history", [])) if prev_item else []
@@ -585,9 +592,286 @@ def normalize_csqaq_item(
         "stattrak": stattrak,
         "rarity": rarity,
         "sellNum": sell_num,
+        "buyNum": buy_num,
+        "rankNum": rank_num,
+        "vol1d": vol1d if vol1d is not None else (prev_item.get("vol1d") if prev_item else None),
+        "vol7d": prev_item.get("vol7d") if prev_item else None,
+        "vol7dSource": prev_item.get("vol7dSource", "") if prev_item else "",
         "dailyLease": lease,
         "history": history,
     }
+
+
+def _safe_int_val(val: Any) -> int | None:
+    if val is None or val == "":
+        return None
+    try:
+        n = float(val)
+        if math.isnan(n) or math.isinf(n) or n < 0:
+            return None
+        return int(round(n))
+    except (TypeError, ValueError):
+        return None
+
+
+def fetch_csqaq_7d_volume_chart(
+    headers: dict[str, str],
+    csqaq_id: str,
+    use_str_params: list[bool] | None = None,
+) -> tuple[int, int] | None:
+    """调用 CSQAQ /api/v1/info/chart 拉取单件饰品近7天 Steam 真实日成交量并求和。"""
+    url = "https://api.csqaq.com/api/v1/info/chart"
+    str_mode = bool(use_str_params[0]) if use_str_params else False
+
+    def _request(as_str: bool) -> dict[str, Any]:
+        time.sleep(1.1)
+        gid_val: Any = str(csqaq_id) if as_str else (int(csqaq_id) if str(csqaq_id).isdigit() else str(csqaq_id))
+        period_val: Any = "7" if as_str else 7
+        _, raw_text = http_post_json(
+            url,
+            headers=headers,
+            payload={
+                "good_id": gid_val,
+                "key": "turnover_number",
+                "platform": 3,
+                "period": period_val,
+                "style": "all_style",
+            },
+            timeout=20,
+        )
+        return json.loads(raw_text)
+
+    try:
+        payload = _request(str_mode)
+        if payload.get("code") != 200 and not str_mode:
+            payload = _request(True)
+            if payload.get("code") == 200 and use_str_params is not None:
+                use_str_params[0] = True
+    except Exception:
+        if not str_mode:
+            try:
+                payload = _request(True)
+                if payload.get("code") == 200 and use_str_params is not None:
+                    use_str_params[0] = True
+            except Exception:
+                return None
+        else:
+            return None
+
+    if payload.get("code") != 200:
+        return None
+    main_data = (payload.get("data") or {}).get("main_data")
+    if not isinstance(main_data, list):
+        return None
+    nums = [v for v in (_safe_int_val(x) for x in main_data) if v is not None]
+    if not nums:
+        return (0, 0)
+    last7 = nums[-7:]
+    return (sum(last7), last7[-1])
+
+
+def fetch_csqaq_daily_volume_map(headers: dict[str, str], max_pages: int = 12) -> tuple[dict[str, int], bool]:
+    """用 get_rank_list (page_size=500) 按 Steam 日成交量倒序扫榜，十余秒获取全市场前 6,000 件活跃饰品的真实日成交量。"""
+    url = "https://api.csqaq.com/api/v1/info/get_rank_list"
+    vol_map: dict[str, int] = {}
+    reached_low = False
+
+    for page in range(1, max_pages + 1):
+        time.sleep(1.1)
+        try:
+            _, raw_text = http_post_json(
+                url,
+                headers=headers,
+                payload={
+                    "page_index": page,
+                    "page_size": 500,
+                    "show_recently_price": False,
+                    "filter": {
+                        "排序": ["成交量_Steam日成交量"],
+                    },
+                },
+                timeout=30,
+            )
+            payload = json.loads(raw_text)
+            msg = str(payload.get("msg") or "").strip()
+            rows = (payload.get("data") or {}).get("data") or []
+            if not rows:
+                reached_low = True
+                break
+
+            page_min: int | None = None
+            sample_vals: list[int] = []
+            for r in rows:
+                gid = str(r.get("id") or "")
+                if not gid:
+                    continue
+                v: int | None = None
+                for key in (msg, "turnover_number", "steam_turnover_number", "steam_volume", "volume"):
+                    if key and key in r:
+                        v = _safe_int_val(r.get(key))
+                        if v is not None:
+                            break
+                if v is not None:
+                    vol_map[gid] = v
+                    page_min = v if page_min is None else min(page_min, v)
+                    if len(sample_vals) < 3:
+                        sample_vals.append(v)
+
+            if page == 1:
+                print(f"[CSQAQ] Steam日成交量扫榜第1页: msg={msg} | 返回={len(rows)}条 | 头部日成交={sample_vals}")
+            if len(rows) < 500 or (page_min is not None and page_min <= 1):
+                reached_low = True
+                break
+        except Exception as exc:
+            print(f"[CSQAQ] Steam日成交量扫榜第 {page} 页异常: {exc}")
+            break
+
+    print(f"[CSQAQ] Steam日成交量扫榜完成：覆盖 {len(vol_map)} 件活跃饰品 (触底={reached_low})")
+    return vol_map, reached_low
+
+
+def load_volume_cache() -> dict[str, dict[str, Any]]:
+    if VOLUME_CACHE_FILE.exists():
+        try:
+            data = json.loads(VOLUME_CACHE_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def save_volume_cache(cache: dict[str, dict[str, Any]]) -> None:
+    cutoff = (now_bj().date() - datetime.timedelta(days=14)).isoformat()
+    cleaned: dict[str, dict[str, Any]] = {}
+    for cid, entry in cache.items():
+        if not isinstance(entry, dict):
+            continue
+        daily = entry.get("daily")
+        if isinstance(daily, dict):
+            daily = {d: v for d, v in daily.items() if d >= cutoff}
+            entry["daily"] = daily
+        if entry.get("date", "") >= cutoff or (isinstance(daily, dict) and daily):
+            cleaned[cid] = entry
+    VOLUME_CACHE_FILE.write_text(json.dumps(cleaned, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
+def _item_daily_pct(item: dict[str, Any]) -> float:
+    hist = item.get("history") or []
+    if len(hist) < 2:
+        return 0.0
+    prev = float(hist[-2].get("youpinSell") or 0)
+    curr = float(hist[-1].get("youpinSell") or 0)
+    return ((curr - prev) / prev * 100.0) if prev > 0 else 0.0
+
+
+def enrich_7d_volumes(
+    headers: dict[str, str],
+    records: list[dict[str, Any]],
+    cloud_watchlist: list[dict[str, Any]],
+) -> tuple[int, int]:
+    """为榜单与云端自选补充真实近7天成交量（优先走 CSQAQ /api/v1/info/chart 精确求和 + 24h 缓存 + 日成交扫榜兜底）。"""
+    t_str = today_str()
+    recent_cutoff = (now_bj().date() - datetime.timedelta(days=2)).isoformat()
+    week_cutoff = (now_bj().date() - datetime.timedelta(days=7)).isoformat()
+    cache = load_volume_cache()
+
+    # 1. 快速全网日成交量扫榜（~12 秒覆盖前 6,000 件最活跃饰品）
+    daily_map, reached_low = fetch_csqaq_daily_volume_map(headers, max_pages=12)
+
+    all_items = list(cloud_watchlist) + list(records)
+    by_cid: dict[str, list[dict[str, Any]]] = {}
+    for item in all_items:
+        cid = str(item.get("csqaqId") or "")
+        if not cid:
+            continue
+        by_cid.setdefault(cid, []).append(item)
+        entry = cache.setdefault(cid, {})
+        daily = entry.setdefault("daily", {})
+        if cid in daily_map:
+            daily[t_str] = daily_map[cid]
+            entry["vol1d"] = daily_map[cid]
+        elif reached_low and t_str not in daily:
+            daily[t_str] = 0
+            entry["vol1d"] = 0
+
+    # 2. 按展示优先级排队，对今日尚未拉取过精确 7 日成交图表的头部饰品调用 /api/v1/info/chart
+    priority_cids: list[str] = []
+    seen_cids: set[str] = set()
+
+    def _enqueue(items_seq: list[dict[str, Any]]) -> None:
+        for it in items_seq:
+            cid = str(it.get("csqaqId") or "")
+            if cid and cid not in seen_cids:
+                seen_cids.add(cid)
+                priority_cids.append(cid)
+
+    # (a) 云端自选最高优先
+    _enqueue(cloud_watchlist)
+    # (b) 全市场涨幅前 35 + 跌幅前 35
+    sorted_desc = sorted(records, key=_item_daily_pct, reverse=True)
+    sorted_asc = sorted(records, key=_item_daily_pct)
+    _enqueue(sorted_desc[:35])
+    _enqueue(sorted_asc[:35])
+    # (c) 每个主要大类各自涨幅前 20 + 跌幅前 20
+    for cat_name in ("刀具", "手套", "步枪", "狙击枪", "手枪", "微冲/霰弹", "印花/箱子", "探员"):
+        cat_items = [r for r in records if r.get("category") == cat_name]
+        _enqueue(sorted(cat_items, key=_item_daily_pct, reverse=True)[:20])
+        _enqueue(sorted(cat_items, key=_item_daily_pct)[:20])
+    # (d) 其余全部饰品
+    _enqueue(records)
+
+    use_str_params = [False]
+    fetched_now = 0
+    for cid in priority_cids:
+        if fetched_now >= MAX_CHART_VOL_FETCH:
+            break
+        entry = cache.get(cid) or {}
+        if entry.get("date") == t_str and entry.get("vol7d") is not None:
+            continue
+        res = fetch_csqaq_7d_volume_chart(headers, cid, use_str_params=use_str_params)
+        if res is not None:
+            v7, v1 = res
+            entry = cache.setdefault(cid, {})
+            entry["vol7d"] = v7
+            entry["vol1d"] = daily_map.get(cid, v1)
+            entry["date"] = t_str
+            entry.setdefault("daily", {})[t_str] = entry["vol1d"]
+            fetched_now += 1
+
+    # 3. 回填到每一条记录
+    exact_count = 0
+    est_count = 0
+    for cid, items_list in by_cid.items():
+        entry = cache.get(cid) or {}
+        v7: int | None = None
+        src = ""
+        v1 = entry.get("vol1d")
+
+        if entry.get("vol7d") is not None and entry.get("date", "") >= recent_cutoff:
+            v7 = int(entry["vol7d"])
+            src = "chart"
+            exact_count += 1
+        else:
+            daily = entry.get("daily") or {}
+            week_vals = [int(v) for d, v in daily.items() if d >= week_cutoff and v is not None]
+            if len(week_vals) >= 4:
+                v7 = sum(week_vals[-7:])
+                src = "accum"
+                exact_count += 1
+            elif v1 is not None:
+                v7 = int(v1) * 7
+                src = "est"
+                est_count += 1
+
+        for it in items_list:
+            it["vol1d"] = int(v1) if v1 is not None else it.get("vol1d")
+            it["vol7d"] = v7
+            it["vol7dSource"] = src
+
+    save_volume_cache(cache)
+    print(f"[CSQAQ] 近7天成交量补充完成：本次精确拉取={fetched_now}件 | 精确近7天={exact_count}件 | 日成交估算={est_count}件")
+    return exact_count, est_count
 
 
 def fetch_csqaq_single_good(
@@ -595,7 +879,7 @@ def fetch_csqaq_single_good(
     csqaq_id: str,
     existing_by_id: dict[str, dict[str, Any]],
 ) -> dict[str, Any] | None:
-    """按 CSQAQ 商品 ID 精准拉取单件饰品的悠悠有品实时行情（用于追踪不在 Top 50 里的自选饰品）。"""
+    """按 CSQAQ 商品 ID 精准拉取单件饰品的悠悠有品实时行情与近7天成交量（用于追踪不在 Top 50 里的自选饰品）。"""
     time.sleep(1.1)
     url = f"https://api.csqaq.com/api/v1/info/good?id={urllib.request.quote(str(csqaq_id))}"
     _, raw_text = http_get_json(url, headers=headers, timeout=25)
@@ -607,7 +891,15 @@ def fetch_csqaq_single_good(
         return None
     t_str = today_str()
     y_str = (now_bj().date() - datetime.timedelta(days=1)).isoformat()
-    return normalize_csqaq_item(info, existing_by_id, t_str, y_str)
+    item = normalize_csqaq_item(info, existing_by_id, t_str, y_str)
+    if item:
+        res = fetch_csqaq_7d_volume_chart(headers, str(csqaq_id))
+        if res is not None:
+            v7, v1 = res
+            item["vol7d"] = v7
+            item["vol1d"] = item.get("vol1d") if item.get("vol1d") is not None else v1
+            item["vol7dSource"] = "chart"
+    return item
 
 
 def load_watchlist_config() -> list[dict[str, Any]]:
@@ -786,6 +1078,10 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     cloud_watchlist = fetch_cloud_watchlist(headers, by_id, existing_by_id)
 
     records = list(by_id.values())
+
+    # 4. 补充近 7 天 Steam 真实成交量（精确图表 + 日成交扫榜 + 24h 缓存，用于防虚标筛选）
+    exact_vol_cnt, est_vol_cnt = enrich_7d_volumes(headers, records, cloud_watchlist)
+
     cat_counts: dict[str, int] = {}
     st_counts = {"normal": 0, "stattrak": 0, "souvenir": 0}
     for r in records:
@@ -793,8 +1089,8 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
         st_counts[r["stattrak"]] = st_counts.get(r["stattrak"], 0) + 1
 
     catalog_total = update_searchable_catalog(records, cloud_watchlist)
-    scope_desc = "全市场 + 8大品类（区分普通/暗金StatTrak™）各自独立服务端直排 Top 50 + 自定义云端自选追踪"
-    print(f"[CSQAQ] 全品类+暗金独立 Top 50 抓取完成：收录 {len(records)} 件 | 分类={cat_counts} | 计数器={st_counts} | 云端自选={len(cloud_watchlist)} | 词典总计={catalog_total}")
+    scope_desc = f"全市场 + 8大品类（区分普通/暗金StatTrak™）各自独立服务端直排 Top 50 + 近7天成交量防虚标（精确{exact_vol_cnt}件 / 扫榜估算{est_vol_cnt}件）"
+    print(f"[CSQAQ] 全品类+暗金独立 Top 50 抓取完成：收录 {len(records)} 件 | 分类={cat_counts} | 计数器={st_counts} | 近7天成交(精确={exact_vol_cnt}/估算={est_vol_cnt}) | 云端自选={len(cloud_watchlist)} | 词典总计={catalog_total}")
     return records, cloud_watchlist, len(records), scope_desc
 
 

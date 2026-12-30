@@ -168,12 +168,14 @@ def main() -> None:
     pct = round((latest_pt["youpinSell"] - prev_pt["youpinSell"]) / prev_pt["youpinSell"] * 100, 2) if prev_pt["youpinSell"] > 0 else 0
     sign = "+" if pct > 0 else ""
 
+    vol7_str = f"{item['vol7d']} 件" if item.get("vol7d") is not None else "暂无"
     write_reply(
         f"✅ **已成功加入云端每 2 小时自动追踪！**\n\n"
         f"- **饰品名称**：{item['name']}（{item['wear']}）\n"
         f"- **CSQAQ ID**：`{csqaq_id}`\n"
         f"- **当前悠悠有品底价**：**¥{latest_pt['youpinSell']}**（较昨日 `{sign}{pct}%`）\n"
-        f"- **悠悠求购价 / BUFF 参考**：¥{latest_pt['youpinBuy']} / ¥{latest_pt['buffSell']}\n\n"
+        f"- **悠悠求购价 / BUFF 参考**：¥{latest_pt['youpinBuy']} / ¥{latest_pt['buffSell']}\n"
+        f"- **近 7 天真实成交量（Steam）**：**{vol7_str}**\n\n"
         f"约 **30–40 秒**后刷新你的监控网页，该饰品就会自动出现在「我的自选监控」中，所有设备同步生效！"
         f"{candidates_note}"
     )
