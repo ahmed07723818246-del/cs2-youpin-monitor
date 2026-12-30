@@ -332,14 +332,29 @@ def build_seed_catalog() -> list[dict[str, Any]]:
     return catalog
 
 
+def extract_row_rate(g: dict[str, Any]) -> float:
+    rate = g.get("yyyp_sell_price_rate_1")
+    if rate is None:
+        rate = g.get("sell_price_rate_1")
+    if rate is None:
+        sell = float(g.get("yyyp_sell_price") or g.get("buff_sell_price") or 0)
+        diff1 = float(g.get("sell_price_1") or 0)
+        if sell - diff1 > 0:
+            rate = (diff1 / (sell - diff1)) * 100.0
+        else:
+            rate = 0.0
+    return float(rate)
+
+
 def query_csqaq_rank_pages(
     headers: dict[str, str],
     sort_candidates: list[str],
+    expect_direction: str,  # 'gain' | 'drop' | 'any'
     target_count: int = 50,
     min_price: float = 10,
     min_sell_num: int = 20,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """尝试给定排序键列表，调用免费公开接口 /api/v1/info/get_rank_list 拉取前 target_count 条记录。"""
+    """调用免费公开接口 /api/v1/info/get_rank_list，验证排序键是否真正按涨跌幅生效。"""
     url = "https://api.csqaq.com/api/v1/info/get_rank_list"
     chosen_key = ""
     collected: list[dict[str, Any]] = []
@@ -363,25 +378,32 @@ def query_csqaq_rank_pages(
                 timeout=25,
             )
             payload = json.loads(raw_text)
-            if payload.get("code") == 200:
-                rows = (payload.get("data") or {}).get("data") or []
-                if isinstance(rows, list) and len(rows) > 0:
-                    chosen_key = sort_key
-                    collected.extend(rows)
-                    print(f"[CSQAQ] 排序键成功: {sort_key} -> 第1页返回 {len(rows)} 条")
-                    break
-                print(f"[CSQAQ] 排序键返回空列表: {sort_key} -> {raw_text[:180]}")
-            else:
-                print(f"[CSQAQ] 排序键不匹配: {sort_key} -> {raw_text[:180]}")
+            msg = str(payload.get("msg") or "")
+            rows = (payload.get("data") or {}).get("data") or []
+            if payload.get("code") == 200 and isinstance(rows, list) and len(rows) > 0:
+                rates = [extract_row_rate(r) for r in rows[:10]]
+                pos_cnt = sum(1 for r in rates if r > 0)
+                neg_cnt = sum(1 for r in rates if r < 0)
+                print(f"[CSQAQ] 测试排序键={sort_key} | msg={msg} | 前10条涨/跌={pos_cnt}/{neg_cnt} | 样本={rates[:4]}")
+
+                if expect_direction == "gain" and pos_cnt < 7:
+                    continue
+                if expect_direction == "drop" and neg_cnt < 7:
+                    continue
+
+                chosen_key = sort_key
+                collected.extend(rows)
+                break
+            print(f"[CSQAQ] 排序键未返回有效数据: {sort_key} -> msg={msg}")
         except Exception as exc:
             print(f"[CSQAQ] 排序键请求异常: {sort_key} -> {exc}")
 
     if not chosen_key:
         return "", []
 
-    # 如果单页条数小于 target_count（如服务端限制每页最多15或20条），继续翻页凑齐前 50 件
     page = 2
-    while len(collected) < target_count and page <= 5:
+    max_pages = max(2, (target_count + 49) // 50 + 1)
+    while len(collected) < target_count and page <= max_pages:
         time.sleep(1.15)
         try:
             _, raw_text = http_post_json(
@@ -404,7 +426,7 @@ def query_csqaq_rank_pages(
             if not rows:
                 break
             collected.extend(rows)
-            print(f"[CSQAQ] 排序键 {chosen_key} 第 {page} 页 -> 新增 {len(rows)} 条 (累计 {len(collected)})")
+            print(f"[CSQAQ] 排序键 {chosen_key} 第 {page} 页 -> 累计 {len(collected)} 条")
             page += 1
         except Exception as exc:
             print(f"[CSQAQ] 第 {page} 页拉取停止: {exc}")
@@ -429,19 +451,17 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     except Exception as exc:
         print(f"[CSQAQ] 自动绑定 IP 提示（继续尝试拉取）: {exc}")
 
-    # 2. 使用免费公开的排行榜接口 /api/v1/info/get_rank_list 分别拉取 1日涨幅 Top 50 与 1日跌幅 Top 50
+    # 2. 优先尝试服务端直接按 1 日涨跌幅排序拉取全网 Top 50
     gain_key, gain_rows = query_csqaq_rank_pages(
         headers,
         sort_candidates=[
-            "价格上升_1天(百分比)_降序(悠悠有品)",
-            "价格上升_近1天(百分比)_降序(悠悠有品)",
-            "价格上升_1天(百分比)_悠悠有品",
+            "价格上升_1天百分比_降序(悠悠有品)",
             "价格上升_近1天(百分比)_悠悠有品",
-            "价格上升_1天(百分比)",
-            "价格上升_近1天(百分比)",
+            "价格上升_1日(百分比)_降序(悠悠有品)",
+            "价格上升_近1天百分比_降序",
             "价格上升_1天(百分比)_降序",
-            "价格上升_1天(百分比)_降序(BUFF)",
         ],
+        expect_direction="gain",
         target_count=55,
         min_price=MIN_PRICE,
         min_sell_num=MIN_SELL_NUM,
@@ -450,16 +470,13 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     drop_key, drop_rows = query_csqaq_rank_pages(
         headers,
         sort_candidates=[
-            "价格下降_1天(百分比)_降序(悠悠有品)",
-            "价格下降_近1天(百分比)_降序(悠悠有品)",
-            "价格下降_1天(百分比)_升序(悠悠有品)",
-            "价格下降_1天(百分比)_悠悠有品",
+            "价格下降_1天百分比_降序(悠悠有品)",
             "价格下降_近1天(百分比)_悠悠有品",
-            "价格下降_1天(百分比)",
-            "价格下降_近1天(百分比)",
+            "价格下降_1日(百分比)_降序(悠悠有品)",
+            "价格下降_近1天百分比_降序",
             "价格下降_1天(百分比)_降序",
-            "价格下降_1天(百分比)_降序(BUFF)",
         ],
+        expect_direction="drop",
         target_count=55,
         min_price=MIN_PRICE,
         min_sell_num=MIN_SELL_NUM,
@@ -469,20 +486,21 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     raw_list.extend(gain_rows)
     raw_list.extend(drop_rows)
 
-    # 兜底：如果上述中文涨跌排序键与服务端名称有细微差异，使用文档原样示例的合法排序键拉取 150 件热门悠悠有品饰品并本地按 sell_price_rate_1 排序
-    if len(raw_list) < 30:
-        print("[CSQAQ] 涨跌排序键未命中足够数据，启用文档验证排序键拉取高流动性热门饰品并本地计算涨跌幅...")
-        _, fb_rows = query_csqaq_rank_pages(
+    # 3. 如果服务端排序键未直接命中，自动翻页扫描 10 页（500 件高流动性悠悠有品饰品）并在本地精准提取涨幅 Top 50 与跌幅 Top 50
+    if not gain_key or not drop_key:
+        print("[CSQAQ] 自动切换为全量分页扫描模式：拉取 500 件高流动性真实悠悠有品饰品并本地精选 Top 50 涨跌榜...")
+        _, scan_rows = query_csqaq_rank_pages(
             headers,
             sort_candidates=[
-                "价格_售价减求购价(百分比)_升序(悠悠有品)",
                 "价格_售价_降序",
+                "价格_售价减求购价(百分比)_升序(悠悠有品)",
             ],
-            target_count=120,
+            expect_direction="any",
+            target_count=500,
             min_price=MIN_PRICE,
-            min_sell_num=MIN_SELL_NUM,
+            min_sell_num=max(MIN_SELL_NUM, 30),
         )
-        raw_list.extend(fb_rows)
+        raw_list.extend(scan_rows)
 
     if not raw_list:
         raise RuntimeError("CSQAQ /api/v1/info/get_rank_list 未返回有效数据，请检查 ApiToken 权限与频率限制")
@@ -515,14 +533,7 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
         cat = infer_category(name, str(g.get("type_localized_name") or ""))
         rarity = infer_rarity(cat, sell)
 
-        rate = g.get("yyyp_sell_price_rate_1")
-        if rate is None:
-            rate = g.get("sell_price_rate_1")
-        if rate is None:
-            diff1 = g.get("sell_price_1") or 0
-            rate = (float(diff1) / (sell - float(diff1)) * 100.0) if (sell - float(diff1)) > 0 else 0.0
-        rate = float(rate)
-
+        rate = extract_row_rate(g)
         prev_sell = round2(sell / (1 + rate / 100.0)) if (1 + rate / 100.0) > 0.05 else sell
         buy = round2(g.get("yyyp_buy_price") or g.get("buff_buy_price") or sell * 0.94)
         buff = round2(g.get("buff_sell_price") or sell)
@@ -568,12 +579,26 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
             "rarity": rarity,
             "sellNum": sell_num,
             "dailyLease": lease,
+            "dailyPct": round(rate, 2),
             "history": history,
         }
 
-    records = list(by_id.values())
-    print(f"[CSQAQ] 解析完成：涨幅键={gain_key or '兜底'} | 跌幅键={drop_key or '兜底'} | 共去重收录 {len(records)} 件真实饰品")
-    return records, len(records)
+    all_records = list(by_id.values())
+    total_scanned = len(all_records)
+    # 精选：涨幅前 60 + 跌幅前 60 + 振幅前 60 + 热门高价前 40，确保涨幅 Top 50 与跌幅 Top 50 均饱满且 JSON 精简秒开
+    gainers = sorted(all_records, key=lambda x: x["dailyPct"], reverse=True)[:60]
+    losers = sorted(all_records, key=lambda x: x["dailyPct"])[:60]
+    volatile = sorted(all_records, key=lambda x: abs(x["dailyPct"]), reverse=True)[:60]
+    popular = sorted(all_records, key=lambda x: x["sellNum"], reverse=True)[:40]
+
+    merged: dict[str, dict[str, Any]] = {}
+    for bucket in (gainers, losers, volatile, popular):
+        for r in bucket:
+            merged[r["id"]] = {k: v for k, v in r.items() if k != "dailyPct"}
+
+    records = list(merged.values())
+    print(f"[CSQAQ] 解析完成：共扫描 {total_scanned} 件真实饰品，精选收录 {len(records)} 件（涵盖完整涨幅/跌幅 Top 50）")
+    return records, total_scanned
 
 
 def fetch_steamdt_real(api_key: str, existing_market: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
