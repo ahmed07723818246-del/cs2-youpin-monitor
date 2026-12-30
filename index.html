@@ -933,14 +933,23 @@
         return true;
       });
 
-      if (rankMode === 'gainers') list.sort((a, b) => b.st.pct - a.st.pct);
-      else if (rankMode === 'losers') list.sort((a, b) => a.st.pct - b.st.pct);
-      else if (rankMode === 'amount') list.sort((a, b) => Math.abs(b.st.delta) - Math.abs(a.st.delta));
-      else list.sort((a, b) => Math.abs(b.st.pct) - Math.abs(a.st.pct));
+      if (rankMode === 'gainers') {
+        list = list.filter(x => x.st.pct > 0);
+        list.sort((a, b) => b.st.pct - a.st.pct);
+      } else if (rankMode === 'losers') {
+        list = list.filter(x => x.st.pct < 0);
+        list.sort((a, b) => a.st.pct - b.st.pct);
+      } else if (rankMode === 'amount') {
+        list.sort((a, b) => Math.abs(b.st.delta) - Math.abs(a.st.delta));
+      } else {
+        list.sort((a, b) => Math.abs(b.st.pct) - Math.abs(a.st.pct));
+      }
 
       const sumEl = document.getElementById('filterMatchSummary');
       if (sumEl) {
-        sumEl.textContent = `当前筛选命中 ${list.length} 件（全网精选池 ${(cloudData.market || []).length} 件 · 展示前 ${Math.min(50, list.length)} 件）`;
+        const modeName = { gainers: '涨幅榜', losers: '跌幅榜', amount: '涨跌额榜', volatile: '振幅榜' }[rankMode] || '';
+        const catName = cat === '全部' ? '全网' : cat;
+        sumEl.textContent = `${catName} · ${modeName}：展示前 ${Math.min(50, list.length)} 件（共命中 ${list.length} 件 / 全网收录 ${(cloudData.market || []).length} 件）`;
       }
       return list.slice(0, 50);
     }
