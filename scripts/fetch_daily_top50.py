@@ -99,30 +99,97 @@ def infer_stattrak(name: str, quality: str = "") -> str:
     return "normal"
 
 
+_QUALITY_TOKENS = (
+    "（★ StatTrak™）",
+    "（StatTrak™）",
+    "（★）",
+    "（纪念品）",
+    "(★ StatTrak™)",
+    "(StatTrak™)",
+    "(★)",
+    "(纪念品)",
+    "StatTrak™",
+    "★",
+)
+
+_WEAPON_ALIASES = {
+    "M4A1 消音版": "M4A1消音版",
+    "M4A1 消音型": "M4A1消音版",
+    "USP 消音版": "USP消音版",
+    "格洛克 18 型": "格洛克18型",
+    "CZ75": "CZ75自动型",
+    "CZ75 自动型": "CZ75自动型",
+    "加利尔AR": "加利尔 AR",
+}
+
+_NON_WEAPON_PREFIXES = (
+    "印花",
+    "布章",
+    "涂鸦",
+    "封存的涂鸦",
+    "音乐盒",
+    "挂件",
+    "武器箱",
+    "纪念包",
+    "胶囊",
+    "亲笔签名胶囊",
+    "收藏品",
+    "收藏胸章",
+    "胸章",
+    "通行证",
+    "观众通行证",
+    "工具",
+    "钥匙",
+    "标签",
+    "礼物",
+)
+
+
+def _strip_quality_tokens(text: str) -> str:
+    out = text
+    for token in _QUALITY_TOKENS:
+        out = out.replace(token, "")
+    return out.strip()
+
+
 def infer_weapon(name: str) -> str:
-    if "|" not in name:
-        return ""
-    left = name.split("|", 1)[0].strip()
-    for token in ("（★ StatTrak™）", "（StatTrak™）", "（★）", "（纪念品）", "(★ StatTrak™)", "(StatTrak™)", "(★)", "(纪念品)", "StatTrak™", "★"):
-        left = left.replace(token, "")
-    return left.strip()
+    if "|" in name:
+        left = _strip_quality_tokens(name.split("|", 1)[0])
+        return _WEAPON_ALIASES.get(left, left)
+    # 原皮刀（无 "|" 但含 "★"，如 "爪子刀（★ StatTrak™）"）
+    if "★" in name:
+        left = _strip_quality_tokens(name)
+        return _WEAPON_ALIASES.get(left, left)
+    return ""
 
 
 def infer_category(name: str, raw_type: str = "") -> str:
-    text = f"{name} {raw_type}"
-    if any(k in text for k in ["刀", "匕首", "刺刀", "弯刀", "Knife", "Bayonet", "Karambit", "Daggers"]):
-        return "刀具"
-    if any(k in text for k in ["手套", "裹手", "手部束带", "Gloves", "Wraps"]):
+    raw_type_clean = (raw_type or "").strip()
+    prefix = _strip_quality_tokens(name.split("|", 1)[0]) if "|" in name else _strip_quality_tokens(name)
+
+    # 1. 优先识别非武器品类（防止 "布章 | 刺刀青蛙"、"印花 | Hello P90" 等涂装/贴纸名里的武器字眼误判）
+    if any(prefix.startswith(p) for p in _NON_WEAPON_PREFIXES):
+        return "印花/箱子"
+    if any(k in raw_type_clean for k in ("印花", "布章", "涂鸦", "音乐盒", "挂件", "武器箱", "胶囊", "纪念包", "收藏品", "通行证", "工具", "钥匙", "胸章", "Sticker", "Patch", "Graffiti", "Music Kit", "Charm", "Container")):
+        return "印花/箱子"
+    if "|" not in name and any(k in name for k in ("武器箱", "胶囊", "纪念包", "音乐盒", "胸章", "通行证", "钥匙", "工具", "名称标签", "涂鸦", "布章", "印花", "挂件", "Case", "Capsule", "Package", "Music Kit")):
+        return "印花/箱子"
+
+    # 2. 仅基于"|"左侧的武器前缀和官方类型字段判断武器大类（绝不匹配右侧涂装名称）
+    target = f"{prefix} {raw_type_clean}"
+    if any(k in target for k in ("手套", "裹手", "手部束带", "Gloves", "Wraps")):
         return "手套"
-    if any(k in text for k in ["AWP", "SSG", "G3SG1", "SCAR", "狙击"]):
+    if any(k in target for k in ("刀", "匕首", "双匕", "刺刀", "弯刀", "短剑", "Knife", "Bayonet", "Karambit", "Daggers", "Stiletto")):
+        return "刀具"
+    if any(k in target for k in ("AWP", "SSG", "G3SG1", "SCAR", "狙击")):
         return "狙击枪"
-    if any(k in text for k in ["AK-47", "M4A1", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔", "FAMAS", "Galil", "步枪"]):
+    if any(k in target for k in ("AK-47", "M4A1", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔", "FAMAS", "Galil", "步枪")):
         return "步枪"
-    if any(k in text for k in ["沙鹰", "沙漠之鹰", "USP", "格洛克", "Glock", "P250", "P2000", "FN57", "Five-SeveN", "Tec-9", "CZ75", "R8", "贝瑞塔", "电击枪", "手枪"]):
+    if any(k in target for k in ("沙鹰", "沙漠之鹰", "USP", "格洛克", "Glock", "P250", "P2000", "FN57", "Five-SeveN", "Tec-9", "CZ75", "R8", "贝瑞塔", "电击枪", "Zeus", "手枪")):
         return "手枪"
-    if any(k in text for k in ["MP9", "MAC-10", "UMP-45", "P90", "MP7", "PP-野牛", "MP5", "XM1014", "MAG-7", "新星", "霰弹", "M249", "内格夫", "微型冲锋枪", "机枪"]):
+    if any(k in target for k in ("MP9", "MAC-10", "UMP-45", "P90", "MP7", "PP-野牛", "MP5", "XM1014", "MAG-7", "新星", "截短霰弹", "霰弹", "M249", "内格夫", "微型冲锋枪", "机枪")):
         return "微冲/霰弹"
-    if any(k in text for k in ["探员", "反恐精英", "恐怖分子", "精英分子", "海军", "海豹", "指挥官", "博士", "达里尔", "迈阿密", "萨利"]):
+    if any(k in target for k in ("探员", "Agent", "反恐精英", "恐怖分子", "精英", "海军", "海豹", "指挥官", "博士", "达里尔", "迈阿密", "萨莉", "特工", "上校", "上尉", "中尉", "少尉", "准尉", "军官", "军士长", "中队长", "特种兵", "士兵", "叛军", "反抗者", "捕兽者", "教授", "爵士", "防害", "专家", "罗曼诺夫", "麦考伊", "铅弹", "列赞", "克拉斯沃特", "马克西姆斯", "德拉戈米尔", "奥西瑞斯", "薇帕姐", "黑狼", "波兹曼", "老K", "枪手", "执行者", "小凯夫", "弹弓", "亚诺", "赛弗斯", "戴劳", "卡斯克")):
         return "探员"
     return "印花/箱子"
 
