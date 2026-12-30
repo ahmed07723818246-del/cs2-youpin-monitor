@@ -1,0 +1,56 @@
+name: 云端自选饰品自动关注同步
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync-watchlist:
+    # 安全校验：仅允许仓库本人提交的 watch:/unwatch: 指令触发，防止陌生人修改你的自选列表
+    if: >-
+      github.actor == github.repository_owner &&
+      (startsWith(github.event.issue.title, 'watch:') || startsWith(github.event.issue.title, 'unwatch:'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取仓库代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 环境
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 在 CSQAQ 全库检索并更新云端自选清单
+        id: run_watch
+        env:
+          CSQAQ_API_TOKEN: ${{ secrets.CSQAQ_API_TOKEN }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+        run: |
+          python scripts/manage_watchlist.py "$ISSUE_TITLE"
+
+      - name: 提交更新后的自选列表与最新实价
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/watchlist.json data/latest.json data/catalog.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: 同步云端自定义关注饰品"
+            git push
+          fi
+
+      - name: 回复实时价格并关闭指令单
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          if [ -f /tmp/watchlist_reply.md ]; then
+            gh issue comment "$ISSUE_NUMBER" --body-file /tmp/watchlist_reply.md
+          else
+            gh issue comment "$ISSUE_NUMBER" --body "处理结束，请检查 Actions 运行日志。"
+          fi
+          gh issue close "$ISSUE_NUMBER"

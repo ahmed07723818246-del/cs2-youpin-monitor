@@ -46,8 +46,26 @@ def http_post_json(url: str, headers: dict[str, str], payload: dict[str, Any], t
         except Exception:
             pass
         raise RuntimeError(f"HTTP {err.code} {err.reason}: {err_body}") from err
+
+
+def http_get_json(url: str, headers: dict[str, str], timeout: int = 25) -> tuple[int, str]:
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as err:
+        err_body = ""
+        try:
+            err_body = err.read().decode("utf-8", errors="ignore")[:300]
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {err.code} {err.reason}: {err_body}") from err
+
+
 DATA_DIR = ROOT_DIR / "data"
 LATEST_FILE = DATA_DIR / "latest.json"
+WATCHLIST_FILE = DATA_DIR / "watchlist.json"
+CATALOG_FILE = DATA_DIR / "catalog.json"
 
 MIN_PRICE = float(os.getenv("MIN_PRICE", "5"))
 MIN_SELL_NUM = int(os.getenv("MIN_SELL_NUM", "10"))
@@ -70,6 +88,24 @@ def round2(val: Any) -> float:
         return round(float(val), 2)
     except (TypeError, ValueError):
         return 0.0
+
+
+def infer_stattrak(name: str, quality: str = "") -> str:
+    text = f"{name} {quality}"
+    if "StatTrak" in text or "暗金" in text:
+        return "stattrak"
+    if "纪念品" in text or "Souvenir" in text:
+        return "souvenir"
+    return "normal"
+
+
+def infer_weapon(name: str) -> str:
+    if "|" not in name:
+        return ""
+    left = name.split("|", 1)[0].strip()
+    for token in ("（★ StatTrak™）", "（StatTrak™）", "（★）", "（纪念品）", "(★ StatTrak™)", "(StatTrak™)", "(★)", "(纪念品)", "StatTrak™", "★"):
+        left = left.replace(token, "")
+    return left.strip()
 
 
 def infer_category(name: str, raw_type: str = "") -> str:
@@ -357,15 +393,16 @@ def fetch_csqaq_rank_batch(
     min_price: float = 5,
     min_sell_num: int = 10,
     type_filter: list[str] | None = None,
+    quality_filter: list[str] | None = None,
     label: str = "全部",
 ) -> tuple[str, list[dict[str, Any]]]:
-    """按 CSQAQ 官方全市场或指定品类排序键拉取前 pages*50 条真实排行数据。"""
+    """按 CSQAQ 官方全市场、指定品类及计数器类别排序键拉取前 pages*50 条真实排行数据。"""
     url = "https://api.csqaq.com/api/v1/info/get_rank_list"
     rows_out: list[dict[str, Any]] = []
     matched_msg = ""
 
     for page in range(1, pages + 1):
-        time.sleep(1.12)
+        time.sleep(1.1)
         flt: dict[str, Any] = {
             "排序": [sort_key],
             "价格最低价": min_price,
@@ -373,6 +410,8 @@ def fetch_csqaq_rank_batch(
         }
         if type_filter:
             flt["类型"] = type_filter
+        if quality_filter:
+            flt["类别"] = quality_filter
 
         try:
             _, raw_text = http_post_json(
@@ -403,8 +442,194 @@ def fetch_csqaq_rank_batch(
     return matched_msg, rows_out
 
 
-def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], int, str]:
-    """从 CSQAQ 免费开放排行榜 API 分别对全市场及 8 大细分品类各自拉取真正的每日涨幅 Top 50 与跌幅 Top 50。"""
+def normalize_csqaq_item(
+    g: dict[str, Any],
+    existing_by_id: dict[str, dict[str, Any]],
+    t_str: str,
+    y_str: str,
+    forced_cat: str | None = None,
+) -> dict[str, Any] | None:
+    sell = round2(g.get("yyyp_sell_price") or g.get("buff_sell_price") or g.get("sell_price") or 0)
+    sell_num = int(g.get("yyyp_sell_num") or g.get("buff_sell_num") or 0)
+    if sell <= 0:
+        return None
+
+    gid = str(g.get("id") or "")
+    if not gid:
+        return None
+    item_id = f"csqaq_{gid}"
+    name = str(g.get("name") or "").strip()
+    if not name:
+        return None
+
+    wear = str(g.get("exterior_localized_name") or "").strip()
+    if not wear and "(" in name and ")" in name:
+        wear = name.split("(")[-1].rstrip(")").strip()
+    hash_name = str(g.get("market_hash_name") or "")
+    cat = forced_cat or infer_category(name, str(g.get("type_localized_name") or ""))
+    rarity = infer_rarity(cat, sell)
+    stattrak = infer_stattrak(name, str(g.get("quality_localized_name") or ""))
+    weapon = infer_weapon(name)
+
+    rate = extract_row_rate(g)
+    prev_sell = round2(sell / (1 + rate / 100.0)) if (1 + rate / 100.0) > 0.05 else sell
+    buy = round2(g.get("yyyp_buy_price") or g.get("buff_buy_price") or sell * 0.94)
+    buff = round2(g.get("buff_sell_price") or sell)
+    steam = round2(g.get("steam_sell_price") or sell * 1.3)
+    lease = round2(g.get("yyyp_lease_price") or 0)
+
+    prev_item = existing_by_id.get(item_id)
+    history = list(prev_item.get("history", [])) if prev_item else []
+    if not history:
+        history.append({
+            "date": y_str,
+            "youpinSell": prev_sell,
+            "youpinBuy": round2(prev_sell * 0.94),
+            "buffSell": buff,
+            "steamSell": steam,
+            "source": "CSQAQ",
+        })
+
+    today_pt = {
+        "date": t_str,
+        "youpinSell": sell,
+        "youpinBuy": buy,
+        "buffSell": buff,
+        "steamSell": steam,
+        "source": "CSQAQ",
+    }
+    if history and history[-1]["date"] == t_str:
+        history[-1] = today_pt
+    else:
+        history.append(today_pt)
+    history = history[-MAX_HISTORY_DAYS:]
+
+    if len(history) >= 2 and history[-2]["date"] == y_str:
+        history[-2]["youpinSell"] = prev_sell
+
+    return {
+        "id": item_id,
+        "name": name,
+        "wear": wear or "无涂装",
+        "hashName": hash_name,
+        "csqaqId": gid,
+        "category": cat,
+        "weapon": weapon,
+        "stattrak": stattrak,
+        "rarity": rarity,
+        "sellNum": sell_num,
+        "dailyLease": lease,
+        "history": history,
+    }
+
+
+def fetch_csqaq_single_good(
+    headers: dict[str, str],
+    csqaq_id: str,
+    existing_by_id: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """按 CSQAQ 商品 ID 精准拉取单件饰品的悠悠有品实时行情（用于追踪不在 Top 50 里的自选饰品）。"""
+    time.sleep(1.1)
+    url = f"https://api.csqaq.com/api/v1/info/good?id={urllib.request.quote(str(csqaq_id))}"
+    _, raw_text = http_get_json(url, headers=headers, timeout=25)
+    payload = json.loads(raw_text)
+    if payload.get("code") != 200:
+        raise RuntimeError(f"CSQAQ good?id={csqaq_id} 返回异常: {raw_text[:200]}")
+    info = (payload.get("data") or {}).get("goods_info") or payload.get("data")
+    if not isinstance(info, dict):
+        return None
+    t_str = today_str()
+    y_str = (now_bj().date() - datetime.timedelta(days=1)).isoformat()
+    return normalize_csqaq_item(info, existing_by_id, t_str, y_str)
+
+
+def load_watchlist_config() -> list[dict[str, Any]]:
+    if WATCHLIST_FILE.exists():
+        try:
+            data = json.loads(WATCHLIST_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return data
+        except Exception:
+            pass
+    return []
+
+
+def fetch_cloud_watchlist(
+    headers: dict[str, str],
+    by_id: dict[str, dict[str, Any]],
+    existing_by_id: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """拉取 data/watchlist.json 中用户自定义关注的所有饰品（即使不在 Top 50 中也每2小时精准追踪）。"""
+    cfg = load_watchlist_config()
+    if not cfg:
+        return []
+    out: list[dict[str, Any]] = []
+    for entry in cfg:
+        cid = str(entry.get("csqaqId") or "").strip()
+        if not cid:
+            continue
+        item_id = f"csqaq_{cid}"
+        if item_id in by_id:
+            item = dict(by_id[item_id])
+        else:
+            try:
+                fetched = fetch_csqaq_single_good(headers, cid, existing_by_id)
+                if fetched:
+                    item = fetched
+                    print(f"[CSQAQ] 自选单品追踪成功: {item['name']} -> ¥{item['history'][-1]['youpinSell']}")
+                elif item_id in existing_by_id:
+                    item = dict(existing_by_id[item_id])
+                else:
+                    continue
+            except Exception as exc:
+                print(f"[CSQAQ] 自选单品 id={cid} 拉取失败: {exc}")
+                if item_id in existing_by_id:
+                    item = dict(existing_by_id[item_id])
+                else:
+                    continue
+        item["cloudWatchMeta"] = {
+            "cost": round2(entry.get("cost") or 0),
+            "buyAlert": round2(entry.get("buyAlert") or 0),
+            "sellAlert": round2(entry.get("sellAlert") or 0),
+        }
+        out.append(item)
+    return out
+
+
+def update_searchable_catalog(records: list[dict[str, Any]], watchlist_items: list[dict[str, Any]]) -> int:
+    """将每次抓取见过的真实饰品累积保存到紧凑词典 data/catalog.json，供前端自选页全库搜索使用。"""
+    existing_map: dict[str, dict[str, Any]] = {}
+    if CATALOG_FILE.exists():
+        try:
+            old = json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
+            if isinstance(old, list):
+                for row in old:
+                    if isinstance(row, dict) and row.get("id"):
+                        existing_map[str(row["id"])] = row
+        except Exception:
+            pass
+
+    for r in records + watchlist_items:
+        cid = str(r.get("csqaqId") or "")
+        if not cid:
+            continue
+        latest_price = r["history"][-1]["youpinSell"] if r.get("history") else 0
+        existing_map[cid] = {
+            "id": cid,
+            "n": r["name"],
+            "w": r.get("wear", ""),
+            "c": r.get("category", ""),
+            "s": r.get("stattrak", "normal"),
+            "p": latest_price,
+        }
+
+    catalog_list = sorted(existing_map.values(), key=lambda x: x.get("p", 0), reverse=True)
+    CATALOG_FILE.write_text(json.dumps(catalog_list, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return len(catalog_list)
+
+
+def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, str]:
+    """从 CSQAQ 免费开放排行榜 API 分别对全市场及 8 大细分品类、区分普通/暗金(StatTrak™)各自拉取真正的每日涨幅 Top 50 与跌幅 Top 50。"""
     headers = {"ApiToken": api_token, "Content-Type": "application/json"}
 
     # 1. 自动绑定当前云端运行 IP 到白名单
@@ -419,53 +644,54 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     except Exception as exc:
         print(f"[CSQAQ] 自动绑定 IP 提示（继续尝试拉取）: {exc}")
 
-    # 2. 全市场 + 8大品类各自独立的 1日涨幅 Top 50 & 1日跌幅 Top 50 查询计划
-    #    每个品类都由 CSQAQ 服务端直接从全库排序，确保切换任意品类都能看到该品类真正的涨跌幅前 50！
-    category_plans: list[tuple[str, list[str] | None, float, int]] = [
-        ("全部", None, MIN_PRICE, MIN_SELL_NUM),
-        ("刀具", ["不限_匕首"], 100, 5),
-        ("手套", ["不限_手套"], 100, 5),
-        ("步枪", ["AK-47", "M4A1 消音版", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔AR"], 5, 10),
-        ("狙击枪", ["AWP", "SSG 08", "SCAR-20", "G3SG1"], 5, 10),
-        ("手枪", ["不限_手枪"], 5, 10),
-        ("微冲/霰弹", ["不限_微型冲锋枪", "XM1014", "MAG-7", "截短霰弹枪", "新星", "M249", "内格夫"], 5, 10),
-        ("印花/箱子", ["不限_武器箱", "印花", "音乐盒", "收藏品", "布章", "通行证"], 5, 20),
-        ("探员", ["不限_探员"], 5, 5),
+    # 2. 全市场 + 8大品类（区分不带计数器[普通] vs 带计数器[暗金 StatTrak™]）独立 Top 50 查询计划
+    #    tuple: (label, forced_cat, type_filter, quality_filter, min_price, min_sell_num)
+    category_plans: list[tuple[str, str | None, list[str] | None, list[str] | None, float, int]] = [
+        ("全部-普通", None, None, ["normal", "unusual"], MIN_PRICE, MIN_SELL_NUM),
+        ("全部-暗金", None, None, ["strange", "unusual_strange"], MIN_PRICE, 5),
+        ("刀具-普通", "刀具", ["不限_匕首"], ["unusual"], 100, 5),
+        ("刀具-暗金", "刀具", ["不限_匕首"], ["unusual_strange"], 100, 3),
+        ("手套", "手套", ["不限_手套"], ["unusual"], 100, 5),
+        ("步枪-普通", "步枪", ["AK-47", "M4A1 消音版", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔AR"], ["normal"], 5, 10),
+        ("步枪-暗金", "步枪", ["AK-47", "M4A1 消音版", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔AR"], ["strange"], 5, 5),
+        ("狙击枪-普通", "狙击枪", ["AWP", "SSG 08", "SCAR-20", "G3SG1"], ["normal"], 5, 10),
+        ("狙击枪-暗金", "狙击枪", ["AWP", "SSG 08", "SCAR-20", "G3SG1"], ["strange"], 5, 5),
+        ("手枪-普通", "手枪", ["不限_手枪"], ["normal"], 5, 10),
+        ("手枪-暗金", "手枪", ["不限_手枪"], ["strange"], 5, 5),
+        ("微冲/霰弹-普通", "微冲/霰弹", ["不限_微型冲锋枪", "XM1014", "MAG-7", "截短霰弹枪", "新星", "M249", "内格夫"], ["normal"], 5, 10),
+        ("微冲/霰弹-暗金", "微冲/霰弹", ["不限_微型冲锋枪", "XM1014", "MAG-7", "截短霰弹枪", "新星", "M249", "内格夫"], ["strange"], 5, 5),
+        ("印花/箱子", "印花/箱子", ["不限_武器箱", "印花", "音乐盒", "收藏品", "布章", "通行证"], None, 5, 20),
+        ("探员", "探员", ["不限_探员"], None, 5, 5),
     ]
 
     tagged_rows: list[tuple[str | None, dict[str, Any]]] = []
-    matched_cols: list[str] = []
-
-    for cat_label, type_filter, min_p, min_n in category_plans:
-        forced_cat = None if cat_label == "全部" else cat_label
+    for cat_label, forced_cat, type_filter, quality_filter, min_p, min_n in category_plans:
         for sort_key in ("价格_价格上升(百分比)_近1天", "价格_价格下降(百分比)_近1天"):
-            msg, rows = fetch_csqaq_rank_batch(
+            _, rows = fetch_csqaq_rank_batch(
                 headers,
                 sort_key,
                 pages=1,
                 min_price=min_p,
                 min_sell_num=min_n,
                 type_filter=type_filter,
+                quality_filter=quality_filter,
                 label=cat_label,
             )
-            if msg:
-                matched_cols.append(msg)
             for r in rows:
                 tagged_rows.append((forced_cat, r))
 
-    # 额外补充全市场 1日涨跌金额（¥）Top 50，确保高价饰品大额波动同步覆盖
+    # 额外补充全市场 1日涨跌金额（¥）Top 50
     for sort_key in ("价格_价格上升(金额)_近1天", "价格_价格下降(金额)_近1天"):
-        msg, rows = fetch_csqaq_rank_batch(
+        _, rows = fetch_csqaq_rank_batch(
             headers,
             sort_key,
             pages=1,
             min_price=100,
             min_sell_num=5,
             type_filter=None,
+            quality_filter=None,
             label="全网金额",
         )
-        if msg:
-            matched_cols.append(msg)
         for r in rows:
             tagged_rows.append((None, r))
 
@@ -477,88 +703,32 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     by_id: dict[str, dict[str, Any]] = {}
 
     for forced_cat, g in tagged_rows:
-        sell = round2(g.get("yyyp_sell_price") or g.get("buff_sell_price") or g.get("sell_price") or 0)
-        sell_num = int(g.get("yyyp_sell_num") or g.get("buff_sell_num") or 0)
-        if sell <= 0:
-            continue
-
         gid = str(g.get("id") or "")
         if not gid:
             continue
         item_id = f"csqaq_{gid}"
         if item_id in by_id:
-            # 如果之前是“全部”查询先写入，后续被具体品类命中时修正为精确品类
             if forced_cat and by_id[item_id]["category"] != forced_cat:
                 by_id[item_id]["category"] = forced_cat
             continue
+        norm = normalize_csqaq_item(g, existing_by_id, t_str, y_str, forced_cat=forced_cat)
+        if norm:
+            by_id[item_id] = norm
 
-        name = str(g.get("name") or "").strip()
-        if not name:
-            continue
-
-        wear = str(g.get("exterior_localized_name") or "").strip()
-        if not wear and "(" in name and ")" in name:
-            wear = name.split("(")[-1].rstrip(")").strip()
-        hash_name = str(g.get("market_hash_name") or "")
-        cat = forced_cat or infer_category(name, str(g.get("type_localized_name") or ""))
-        rarity = infer_rarity(cat, sell)
-
-        rate = extract_row_rate(g)
-        prev_sell = round2(sell / (1 + rate / 100.0)) if (1 + rate / 100.0) > 0.05 else sell
-        buy = round2(g.get("yyyp_buy_price") or g.get("buff_buy_price") or sell * 0.94)
-        buff = round2(g.get("buff_sell_price") or sell)
-        steam = round2(g.get("steam_sell_price") or sell * 1.3)
-        lease = round2(g.get("yyyp_lease_price") or 0)
-
-        prev_item = existing_by_id.get(item_id)
-        history = list(prev_item.get("history", [])) if prev_item else []
-        if not history:
-            history.append({
-                "date": y_str,
-                "youpinSell": prev_sell,
-                "youpinBuy": round2(prev_sell * 0.94),
-                "buffSell": buff,
-                "steamSell": steam,
-                "source": "CSQAQ",
-            })
-
-        today_pt = {
-            "date": t_str,
-            "youpinSell": sell,
-            "youpinBuy": buy,
-            "buffSell": buff,
-            "steamSell": steam,
-            "source": "CSQAQ",
-        }
-        if history and history[-1]["date"] == t_str:
-            history[-1] = today_pt
-        else:
-            history.append(today_pt)
-        history = history[-MAX_HISTORY_DAYS:]
-
-        if len(history) >= 2 and history[-2]["date"] == y_str:
-            history[-2]["youpinSell"] = prev_sell
-
-        by_id[item_id] = {
-            "id": item_id,
-            "name": name,
-            "wear": wear or "无涂装",
-            "hashName": hash_name,
-            "csqaqId": gid,
-            "category": cat,
-            "rarity": rarity,
-            "sellNum": sell_num,
-            "dailyLease": lease,
-            "history": history,
-        }
+    # 3. 同步拉取用户云端自选清单 data/watchlist.json 中的全部自定义饰品（支持不在 Top 50 里的任意饰品！）
+    cloud_watchlist = fetch_cloud_watchlist(headers, by_id, existing_by_id)
 
     records = list(by_id.values())
     cat_counts: dict[str, int] = {}
+    st_counts = {"normal": 0, "stattrak": 0, "souvenir": 0}
     for r in records:
         cat_counts[r["category"]] = cat_counts.get(r["category"], 0) + 1
-    scope_desc = "全市场 + 8大品类各自独立服务端直排 Top 50（刀具/手套/步枪/狙击枪/手枪/微冲霰弹/印花箱子/探员全覆盖）"
-    print(f"[CSQAQ] 全品类独立 Top 50 抓取完成：共去重收录 {len(records)} 件 | 分类统计={cat_counts}")
-    return records, len(records), scope_desc
+        st_counts[r["stattrak"]] = st_counts.get(r["stattrak"], 0) + 1
+
+    catalog_total = update_searchable_catalog(records, cloud_watchlist)
+    scope_desc = "全市场 + 8大品类（区分普通/暗金StatTrak™）各自独立服务端直排 Top 50 + 自定义云端自选追踪"
+    print(f"[CSQAQ] 全品类+暗金独立 Top 50 抓取完成：收录 {len(records)} 件 | 分类={cat_counts} | 计数器={st_counts} | 云端自选={len(cloud_watchlist)} | 词典总计={catalog_total}")
+    return records, cloud_watchlist, len(records), scope_desc
 
 
 def fetch_steamdt_real(api_key: str, existing_market: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
@@ -640,6 +810,7 @@ def main() -> None:
     provider_label = "模拟演示数据（未接入真实 API）"
     total_scanned = 0
     market: list[dict[str, Any]] = []
+    cloud_watchlist: list[dict[str, Any]] = existing.get("cloudWatchlist") or []
     verification: dict[str, Any] = {
         "verified": False,
         "status": "demo_unconfigured",
@@ -649,19 +820,21 @@ def main() -> None:
     }
 
     if csqaq_token:
-        print("[MODE] 检测到 CSQAQ_API_TOKEN，开始由服务端对全市场饰品排序拉取真实涨跌幅 Top 50...")
+        print("[MODE] 检测到 CSQAQ_API_TOKEN，开始由服务端对全市场+8大品类(含普通/暗金独立排行)抓取真实 Top 50...")
         try:
-            market, total_scanned, scope_desc = fetch_csqaq_real(csqaq_token, existing_by_id)
+            existing_watch_by_id = {m["id"]: m for m in cloud_watchlist if isinstance(m, dict) and m.get("id")}
+            merged_existing = {**existing_by_id, **existing_watch_by_id}
+            market, cloud_watchlist, total_scanned, scope_desc = fetch_csqaq_real(csqaq_token, merged_existing)
             mode = "live"
             provider = "CSQAQ"
-            provider_label = "CSQAQ 全市场直排（悠悠有品实价）"
+            provider_label = "CSQAQ 全品类+暗金直排（悠悠有品实价）"
             verification = {
                 "verified": True,
                 "status": "verified_live",
                 "apiEndpoint": "https://api.csqaq.com/api/v1/info/get_rank_list",
                 "httpStatus": "200 OK",
                 "scope": scope_desc,
-                "message": f"本次已通过 CSQAQ 服务端对全网 20,000+ 饰品直接按近1日涨跌幅%与涨跌额¥排序，精选收录 {total_scanned} 件头部异动饰品（覆盖全价位段，不漏掉暴涨/暴跌饰品）。",
+                "message": f"本次已通过 CSQAQ 服务端对全网 20,000+ 饰品按品类与计数器(普通/暗金)分别直排，收录 {total_scanned} 件异动饰品 + {len(cloud_watchlist)} 件自定义云端追踪饰品。",
             }
         except Exception as exc:
             print(f"[ERROR] CSQAQ 拉取失败: {exc}")
@@ -752,6 +925,7 @@ def main() -> None:
         "syncLogs": sync_logs,
         "top50GainersIds": top50_gainers_ids,
         "top50LosersIds": top50_losers_ids,
+        "cloudWatchlist": cloud_watchlist,
         "market": market,
     }
 

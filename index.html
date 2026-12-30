@@ -241,6 +241,18 @@
     }
     .src-tag.live { border-color: var(--live-border); color: var(--live); background: var(--live-bg); }
     .src-tag.demo { border-color: var(--warn-border); color: var(--warn); background: var(--warn-bg); }
+    .src-tag.st { border-color: rgba(249, 115, 22, 0.45); color: #f97316; background: rgba(249, 115, 22, 0.12); font-weight: 600; }
+    .src-tag.sv { border-color: rgba(234, 179, 8, 0.45); color: #eab308; background: rgba(234, 179, 8, 0.12); font-weight: 600; }
+    .search-results-box {
+      margin-top: 8px; border: 1px solid var(--border); border-radius: 10px;
+      background: var(--bg); max-height: 280px; overflow-y: auto;
+    }
+    .search-result-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px;
+    }
+    .search-result-row:last-child { border-bottom: none; }
+    .search-result-row:hover { background: var(--card-hover); }
 
     .pill { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 12px; font-weight: 500; }
     .pill-buy { background: rgba(16, 185, 129, 0.18); color: #10b981; }
@@ -410,12 +422,16 @@
           </div>
 
           <div id="catQuickBar" class="toolbar-row" style="justify-content:flex-start;gap:6px;">
-            <!-- 动态渲染各品类快捷切换标签（含各品类独立 Top 50 件数） -->
+            <!-- 动态渲染各品类快捷切换标签 -->
+          </div>
+
+          <div id="stattrakQuickBar" class="toolbar-row" style="justify-content:flex-start;gap:6px;">
+            <!-- 动态渲染：全部 / 普通（不带计数器）/ 暗金（带计数器 StatTrak™）/ 纪念品 -->
           </div>
 
           <div class="toolbar-row">
             <input id="rankSearch" class="input input-grow" type="text" placeholder="搜索饰品名称（如：蝴蝶刀、二西莫夫、迈阿密...）" oninput="renderTop50()" />
-            <select id="rankCat" class="select" onchange="renderTop50()">
+            <select id="rankCat" class="select" onchange="onCategoryDropdownChange()">
               <option value="全部">全部品类</option>
               <option value="刀具">刀具</option>
               <option value="手套">手套</option>
@@ -425,6 +441,9 @@
               <option value="微冲/霰弹">微冲 / 霰弹</option>
               <option value="印花/箱子">印花 / 箱子</option>
               <option value="探员">探员</option>
+            </select>
+            <select id="rankWeapon" class="select" onchange="renderTop50()">
+              <option value="全部">具体武器：全部</option>
             </select>
             <select id="rankWear" class="select" onchange="renderTop50()">
               <option value="全部">全部磨损</option>
@@ -479,7 +498,7 @@
             <thead>
               <tr>
                 <th class="text-center" style="width:52px;">排名</th>
-                <th>饰品名称 / 磨损 / 来源</th>
+                <th>饰品名称 / 磨损 / 属性</th>
                 <th class="hide-md">品类</th>
                 <th class="text-right hide-sm">昨日参考价</th>
                 <th class="text-right">悠悠今日底价</th>
@@ -522,18 +541,44 @@
         </div>
       </div>
 
+      <!-- 全库搜索并关注任意饰品（支持不在 Top 50 中的饰品，云端每2小时自动追踪！） -->
+      <div class="panel" style="margin-bottom:16px;">
+        <div class="toolbar">
+          <div class="toolbar-row">
+            <div>
+              <strong>🔍 搜索并关注任意 CS2 饰品（不限 Top 50 · 全网 20,000+ 饰品支持）</strong>
+              <div class="muted" style="font-size:12px;margin-top:2px;">
+                输入任意饰品名称（如 <code>AK-47 | 二西莫夫 (久经沙场)</code> 或 <code>蝴蝶刀 多普勒</code>），即可一键提交云端每 2 小时自动追踪，所有设备同步生效！
+              </div>
+            </div>
+            <span id="catalogCountBadge" class="src-tag live">内置词典加载中...</span>
+          </div>
+          <div class="toolbar-row">
+            <input
+              id="globalWatchSearch"
+              class="input input-grow"
+              type="text"
+              placeholder="输入任意 CS2 饰品中文名、英文名或 CSQAQ ID..."
+              oninput="renderGlobalSearchResults()"
+            />
+            <button class="btn btn-primary" onclick="submitCustomCloudWatch()">全库检索并云端关注 ↗</button>
+          </div>
+          <div id="globalSearchResults" class="search-results-box hidden"></div>
+        </div>
+      </div>
+
       <div class="panel">
         <div class="toolbar">
           <div class="toolbar-row">
-            <strong>我的自选饰品（价格随云端每 2 小时自动同步）</strong>
-            <button class="btn btn-sm btn-primary" onclick="switchView('top50')">从 Top 50 添加饰品</button>
+            <strong>我的自选饰品（云端追踪项全设备同步，每 2 小时自动拉取悠悠实价）</strong>
+            <button class="btn btn-sm" onclick="switchView('top50')">去 Top 50 榜单挑选</button>
           </div>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>饰品名称 / 磨损</th>
+                <th>饰品名称 / 磨损 / 追踪方式</th>
                 <th class="text-right">悠悠今日底价</th>
                 <th class="text-right">日涨跌幅</th>
                 <th class="text-right hide-sm">购入成本 / 盈亏</th>
@@ -648,15 +693,40 @@
     const WATCH_KEY = 'youpin_cloud_watch_v1';
     const PREF_KEY = 'youpin_cloud_pref_v1';
 
+    const REPO_URL = 'https://github.com/ahmed07723818246-del/cs2-youpin-monitor';
+
     let cloudData = {
       mode: 'demo', verified: false, provider: 'Demo', providerLabel: '加载中',
       updateIntervalHours: 2, updatedAt: '--', totalScanned: 0,
-      verification: {}, syncLogs: [], market: []
+      verification: {}, syncLogs: [], cloudWatchlist: [], market: []
     };
+    let catalogList = [];
     let currentView = 'top50';
     let rankMode = 'gainers';
+    let stattrakFilter = 'all'; // 'all' | 'normal' | 'stattrak' | 'souvenir'
     let prefs = loadPrefs();
     let watchMap = loadWatchMap();
+
+    function getItemStattrak(item) {
+      if (item.stattrak) return item.stattrak;
+      const n = String(item.name || '');
+      if (n.includes('StatTrak') || n.includes('暗金')) return 'stattrak';
+      if (n.includes('纪念品') || n.includes('Souvenir')) return 'souvenir';
+      return 'normal';
+    }
+
+    function getItemWeapon(item) {
+      if (item.weapon) return item.weapon;
+      const n = String(item.name || '');
+      if (!n.includes('|')) return '';
+      return n.split('|')[0].replace(/（★ StatTrak™）|（StatTrak™）|（★）|（纪念品）|\(★ StatTrak™\)|\(StatTrak™\)|\(★\)|\(纪念品\)|StatTrak™|★/g, '').trim();
+    }
+
+    function findItemById(id) {
+      return (cloudData.market || []).find(m => m.id === id)
+        || (cloudData.cloudWatchlist || []).find(m => m.id === id)
+        || null;
+    }
 
     function loadPrefs() {
       try { return { theme: 'dark', color: 'cn', ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; }
@@ -899,6 +969,7 @@
     function resetTop50Filters() {
       document.getElementById('rankSearch').value = '';
       document.getElementById('rankCat').value = '全部';
+      document.getElementById('rankWeapon').value = '全部';
       document.getElementById('rankWear').value = '全部';
       document.getElementById('rankPrice').value = 'all';
       document.getElementById('rankMinPrice').value = '';
@@ -906,12 +977,33 @@
       document.getElementById('rankMinSell').value = '0';
       document.getElementById('rankMinPct').value = '0';
       document.getElementById('rankHideStickers').checked = false;
+      stattrakFilter = 'all';
+      renderTop50();
+    }
+
+    function onCategoryDropdownChange() {
+      document.getElementById('rankWeapon').value = '全部';
+      renderTop50();
+    }
+
+    function selectQuickCategory(cat) {
+      document.getElementById('rankCat').value = cat;
+      document.getElementById('rankWeapon').value = '全部';
+      if (cat === '印花/箱子') {
+        document.getElementById('rankHideStickers').checked = false;
+      }
+      renderTop50();
+    }
+
+    function setStattrakFilter(mode) {
+      stattrakFilter = mode;
       renderTop50();
     }
 
     function getFilteredTop50() {
       const kw = (document.getElementById('rankSearch').value || '').trim().toLowerCase();
       const cat = document.getElementById('rankCat').value;
+      const weapon = document.getElementById('rankWeapon').value;
       const wear = document.getElementById('rankWear').value;
       const minP = parseFloat(document.getElementById('rankMinPrice').value);
       const maxP = parseFloat(document.getElementById('rankMaxPrice').value);
@@ -923,6 +1015,9 @@
       list = list.filter(({ item, st }) => {
         if (cat !== '全部' && item.category !== cat) return false;
         if (hideStickers && item.category === '印花/箱子') return false;
+        const stType = getItemStattrak(item);
+        if (stattrakFilter !== 'all' && stType !== stattrakFilter) return false;
+        if (weapon !== '全部' && getItemWeapon(item) !== weapon) return false;
         if (wear !== '全部' && item.wear !== wear) return false;
         const p = st.latest.youpinSell;
         if (!isNaN(minP) && p < minP) return false;
@@ -948,41 +1043,66 @@
       const sumEl = document.getElementById('filterMatchSummary');
       if (sumEl) {
         const modeName = { gainers: '涨幅榜', losers: '跌幅榜', amount: '涨跌额榜', volatile: '振幅榜' }[rankMode] || '';
+        const stName = { all: '', normal: '·不带计数器', stattrak: '·暗金(带计数器)', souvenir: '·纪念品' }[stattrakFilter] || '';
         const catName = cat === '全部' ? '全网' : cat;
-        sumEl.textContent = `${catName} · ${modeName}：展示前 ${Math.min(50, list.length)} 件（共命中 ${list.length} 件 / 全网收录 ${(cloudData.market || []).length} 件）`;
+        sumEl.textContent = `${catName}${stName} · ${modeName}：展示前 ${Math.min(50, list.length)} 件（共命中 ${list.length} 件 / 全库收录 ${(cloudData.market || []).length} 件）`;
       }
       return list.slice(0, 50);
-    }
-
-    function selectQuickCategory(cat) {
-      document.getElementById('rankCat').value = cat;
-      if (cat === '印花/箱子') {
-        document.getElementById('rankHideStickers').checked = false;
-      }
-      renderTop50();
     }
 
     function renderTop50() {
       const marketAll = (cloudData.market || []).map(item => ({ item, st: getStats(item) }));
       const activeCat = document.getElementById('rankCat').value;
 
-      // 渲染品类快捷切换条（显示每个品类独立抓回的件数）
+      // 1. 渲染品类快捷切换条
       const catCounts = {};
-      marketAll.forEach(({ item }) => {
-        catCounts[item.category] = (catCounts[item.category] || 0) + 1;
-      });
+      marketAll.forEach(({ item }) => { catCounts[item.category] = (catCounts[item.category] || 0) + 1; });
       const catOrder = ['全部', '刀具', '手套', '步枪', '狙击枪', '手枪', '微冲/霰弹', '印花/箱子', '探员'];
       const quickBar = document.getElementById('catQuickBar');
       if (quickBar) {
         quickBar.innerHTML = catOrder.map(c => {
           const cnt = c === '全部' ? marketAll.length : (catCounts[c] || 0);
-          const isAct = activeCat === c;
-          return `<button class="btn btn-sm ${isAct ? 'btn-primary' : ''}" onclick="selectQuickCategory('${c}')">${c} <span style="opacity:.78;">(${cnt})</span></button>`;
+          return `<button class="btn btn-sm ${activeCat === c ? 'btn-primary' : ''}" onclick="selectQuickCategory('${c}')">${c} <span style="opacity:.78;">(${cnt})</span></button>`;
         }).join('');
       }
 
-      // KPI 随所选品类联动（选“刀具”就看刀具涨幅第一/跌幅第一与刀具 Top 50 均幅！）
-      const scopeList = activeCat === '全部' ? marketAll : marketAll.filter(x => x.item.category === activeCat);
+      // 2. 渲染「不带计数器(普通) vs 带计数器(暗金 StatTrak™) vs 纪念品」快捷切换条
+      const catScope = activeCat === '全部' ? marketAll : marketAll.filter(x => x.item.category === activeCat);
+      const stCounts = { all: catScope.length, normal: 0, stattrak: 0, souvenir: 0 };
+      catScope.forEach(({ item }) => {
+        const k = getItemStattrak(item);
+        stCounts[k] = (stCounts[k] || 0) + 1;
+      });
+      const stBar = document.getElementById('stattrakQuickBar');
+      if (stBar) {
+        const stOpts = [
+          ['all', '全部版本'],
+          ['normal', '普通（不带计数器）'],
+          ['stattrak', '暗金（带计数器 StatTrak™）'],
+          ['souvenir', '纪念品']
+        ];
+        stBar.innerHTML = `<span class="muted" style="font-size:12px;margin-right:2px;">计数器分类：</span>` + stOpts.map(([key, label]) => `
+          <button class="btn btn-sm ${stattrakFilter === key ? 'btn-primary' : ''}" onclick="setStattrakFilter('${key}')">${label} <span style="opacity:.78;">(${stCounts[key] || 0})</span></button>
+        `).join('');
+      }
+
+      // 3. 动态更新「具体武器子类」下拉选项（随当前品类自动变化，如选刀具后列出蝴蝶刀/爪子刀/M9刺刀...）
+      const weaponSel = document.getElementById('rankWeapon');
+      if (weaponSel) {
+        const prevW = weaponSel.value;
+        const wCounts = {};
+        catScope.forEach(({ item }) => {
+          const w = getItemWeapon(item);
+          if (w) wCounts[w] = (wCounts[w] || 0) + 1;
+        });
+        const sortedWeapons = Object.entries(wCounts).sort((a, b) => b[1] - a[1]);
+        weaponSel.innerHTML = `<option value="全部">具体武器：全部 (${sortedWeapons.length}种)</option>` +
+          sortedWeapons.map(([w, cnt]) => `<option value="${esc(w)}">${esc(w)} (${cnt})</option>`).join('');
+        weaponSel.value = wCounts[prevW] ? prevW : '全部';
+      }
+
+      // 4. KPI 卡片随所选品类 + 计数器版本联动
+      const scopeList = stattrakFilter === 'all' ? catScope : catScope.filter(x => getItemStattrak(x.item) === stattrakFilter);
       const gainAll = [...scopeList].sort((a, b) => b.st.pct - a.st.pct);
       const loseAll = [...scopeList].sort((a, b) => a.st.pct - b.st.pct);
 
@@ -1012,18 +1132,24 @@
       const avgG = g50.length ? g50.reduce((s, x) => s + x.st.pct, 0) / g50.length : 0;
       const avgL = l50.length ? l50.reduce((s, x) => s + x.st.pct, 0) / l50.length : 0;
 
-      const catTag = activeCat === '全部' ? '全网' : activeCat;
+      const tagParts = [activeCat === '全部' ? '全网' : activeCat];
+      if (stattrakFilter === 'normal') tagParts.push('普通');
+      if (stattrakFilter === 'stattrak') tagParts.push('暗金');
+      if (stattrakFilter === 'souvenir') tagParts.push('纪念品');
+      const scopeTag = tagParts.join('·');
+
       const agEl = document.getElementById('kpiAvgGain');
       agEl.textContent = `${avgG >= 0 ? '+' : ''}${avgG.toFixed(2)}%`;
       agEl.className = `kpi-value tabular ${deltaClass(avgG)}`;
-      document.getElementById('kpiGainCount').textContent = `${catTag}独立池共 ${scopeList.filter(x => x.st.pct > 0).length} 件上涨`;
+      document.getElementById('kpiGainCount').textContent = `${scopeTag}共 ${scopeList.filter(x => x.st.pct > 0).length} 件上涨`;
 
       const alEl = document.getElementById('kpiAvgDrop');
       alEl.textContent = `${avgL >= 0 ? '+' : ''}${avgL.toFixed(2)}%`;
       alEl.className = `kpi-value tabular ${deltaClass(avgL)}`;
-      document.getElementById('kpiDropCount').textContent = `${catTag}独立池共 ${scopeList.filter(x => x.st.pct < 0).length} 件下跌`;
+      document.getElementById('kpiDropCount').textContent = `${scopeTag}共 ${scopeList.filter(x => x.st.pct < 0).length} 件下跌`;
 
       const ranked = getFilteredTop50();
+      const cloudWatchIds = new Set((cloudData.cloudWatchlist || []).map(x => x.id));
       const tbody = document.getElementById('top50Body');
       if (ranked.length === 0) {
         tbody.innerHTML = `<tr><td colspan="9" class="text-center muted" style="padding:36px;">当前筛选条件下暂无匹配饰品</td></tr>`;
@@ -1033,9 +1159,14 @@
       tbody.innerHTML = ranked.map(({ item, st }, i) => {
         const rank = i + 1;
         const sgn = st.pct > 0 ? '+' : '';
-        const watched = Boolean(watchMap && watchMap[item.id]);
+        const isCloudW = cloudWatchIds.has(item.id);
+        const watched = isCloudW || Boolean(watchMap && watchMap[item.id]);
         const src = st.latest.source || '演示';
         const isRealRow = src !== '演示';
+        const stType = getItemStattrak(item);
+        const stBadge = stType === 'stattrak'
+          ? '<span class="src-tag st">暗金 StatTrak™</span>'
+          : (stType === 'souvenir' ? '<span class="src-tag sv">纪念品</span>' : '');
         return `
           <tr>
             <td class="text-center"><span class="rank-num ${rank <= 3 ? 'rank-top' : ''}">${rank}</span></td>
@@ -1046,6 +1177,7 @@
                   <div style="font-weight:600;">${esc(item.name)}</div>
                   <div class="item-wear">
                     <span>${esc(item.wear)}</span>
+                    ${stBadge}
                     <span class="src-tag ${isRealRow ? 'live' : 'demo'}">${isRealRow ? esc(src) + ' 实价' : '演示'}</span>
                   </div>
                 </div>
@@ -1062,7 +1194,7 @@
             <td class="text-center hide-md">${buildSparkline(item.history, st.pct)}</td>
             <td class="text-right" style="white-space:nowrap;">
               <button class="btn btn-sm ${watched ? '' : 'btn-primary'}" onclick="toggleWatch('${item.id}')">
-                ${watched ? '已自选' : '+ 自选'}
+                ${isCloudW ? '云端追踪中' : (watched ? '已自选' : '+ 自选')}
               </button>
             </td>
           </tr>
@@ -1070,15 +1202,131 @@
       }).join('');
     }
 
+    // ==================== 全库搜索并云端关注（支持不在 Top 50 中的任意饰品） ====================
+    function openCloudWatchIssue(target) {
+      const clean = String(target || '').trim();
+      if (!clean) {
+        showToast('请先输入要关注的饰品名称或 CSQAQ 商品 ID');
+        return;
+      }
+      const title = encodeURIComponent(`watch:${clean}`);
+      const body = encodeURIComponent('直接点击下方绿色「Submit new issue」按钮即可！云端机器人会在约 15 秒内自动在 CSQAQ 全库匹配该饰品、拉取悠悠有品实时底价，并永久加入每 2 小时自动追踪列表。');
+      window.open(`${REPO_URL}/issues/new?title=${title}&body=${body}`, '_blank', 'noopener');
+      showToast('已在新窗口打开云端关注指令单：只需点击绿色「Submit new issue」，30 秒后刷新本页即可看到！');
+    }
+
+    function openCloudUnwatchIssue(csqaqId, name) {
+      const title = encodeURIComponent(`unwatch:${csqaqId}`);
+      const body = encodeURIComponent(`取消云端追踪：${name} (ID: ${csqaqId})。直接点击下方绿色「Submit new issue」按钮即可生效。`);
+      window.open(`${REPO_URL}/issues/new?title=${title}&body=${body}`, '_blank', 'noopener');
+      showToast('已在新窗口打开取消云端追踪指令单，点击提交后约 30 秒生效。');
+    }
+
+    function submitCustomCloudWatch() {
+      const val = (document.getElementById('globalWatchSearch').value || '').trim();
+      openCloudWatchIssue(val);
+    }
+
+    function renderGlobalSearchResults() {
+      const kw = (document.getElementById('globalWatchSearch').value || '').trim().toLowerCase();
+      const box = document.getElementById('globalSearchResults');
+      if (!kw) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+      }
+
+      // 合并本地词典 catalog.json 与当前 Top 50 池进行极速联想搜索
+      const seen = new Map();
+      (cloudData.market || []).forEach(m => {
+        if (m.csqaqId) {
+          const st = getStats(m);
+          seen.set(String(m.csqaqId), { id: String(m.csqaqId), n: m.name, w: m.wear, c: m.category, s: getItemStattrak(m), p: st.latest.youpinSell, inMarket: true });
+        }
+      });
+      (catalogList || []).forEach(row => {
+        const cid = String(row.id || '');
+        if (cid && !seen.has(cid)) seen.set(cid, { ...row, inMarket: false });
+      });
+
+      const tokens = kw.split(/\s+/).filter(Boolean);
+      const matches = [];
+      for (const item of seen.values()) {
+        const hay = `${item.n} ${item.w} ${item.c} ${item.id}`.toLowerCase();
+        if (tokens.every(t => hay.includes(t))) {
+          matches.push(item);
+          if (matches.length >= 25) break;
+        }
+      }
+
+      const rawVal = document.getElementById('globalWatchSearch').value.trim();
+      let html = matches.map(m => {
+        const stBadge = m.s === 'stattrak' ? '<span class="src-tag st">暗金</span>' : (m.s === 'souvenir' ? '<span class="src-tag sv">纪念品</span>' : '');
+        const scopeTag = m.inMarket ? '<span class="src-tag live">在今日池中</span>' : '<span class="src-tag">历史词典</span>';
+        return `
+          <div class="search-result-row">
+            <div>
+              <div style="font-weight:600;">${esc(m.n)}</div>
+              <div class="muted" style="margin-top:2px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <span>${esc(m.w || '')}</span>
+                <span>${esc(m.c || '')}</span>
+                ${stBadge}
+                ${scopeTag}
+                <span>参考 ${fmtMoney(m.p)}</span>
+              </div>
+            </div>
+            <div class="actions">
+              ${m.inMarket ? `<button class="btn btn-sm" onclick="toggleWatch('csqaq_${esc(m.id)}')">本地自选</button>` : ''}
+              <button class="btn btn-sm btn-primary" onclick="openCloudWatchIssue('${esc(m.id)}')">云端追踪 ↗</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // 底部始终提供「全网 20,000+ 饰品直接检索并关注」入口，彻底突破本地词典限制！
+      html += `
+        <div class="search-result-row" style="background:var(--card);">
+          <div>
+            <div style="font-weight:600;">没找到想要的磨损或冷门饰品？</div>
+            <div class="muted">直接让云端在 CSQAQ 全网 20,000+ 饰品库中搜索「<strong>${esc(rawVal)}</strong>」并自动加入每 2 小时追踪</div>
+          </div>
+          <button class="btn btn-sm btn-primary" onclick="submitCustomCloudWatch()">全库检索并关注 ↗</button>
+        </div>
+      `;
+
+      box.innerHTML = html;
+      box.classList.remove('hidden');
+    }
+
     function renderWatchlist() {
-      const mMap = new Map((cloudData.market || []).map(m => [m.id, m]));
-      const ids = Object.keys(watchMap || {}).filter(id => mMap.has(id));
-      document.getElementById('watchCount').textContent = ids.length;
+      const mMap = new Map();
+      (cloudData.market || []).forEach(m => mMap.set(m.id, { item: m, isCloud: false }));
+      (cloudData.cloudWatchlist || []).forEach(m => mMap.set(m.id, { item: m, isCloud: true }));
+
+      // 云端自选置顶 + 本地勾选自选去重合并
+      const orderedIds = [];
+      const seen = new Set();
+      (cloudData.cloudWatchlist || []).forEach(m => {
+        if (!seen.has(m.id)) { seen.add(m.id); orderedIds.push(m.id); }
+      });
+      Object.keys(watchMap || {}).forEach(id => {
+        if (!seen.has(id) && mMap.has(id)) { seen.add(id); orderedIds.push(id); }
+      });
+
+      document.getElementById('watchCount').textContent = orderedIds.length;
 
       let totalVal = 0, totalPrev = 0, upCnt = 0, downCnt = 0, totalPnl = 0, hasCost = false, alerts = [];
-      const rows = ids.map(id => {
-        const item = mMap.get(id);
-        const meta = watchMap[id] || {};
+      const rows = orderedIds.map(id => {
+        const entry = mMap.get(id);
+        const item = entry.item;
+        const isCloud = entry.isCloud;
+        const localMeta = (watchMap && watchMap[id]) || {};
+        const cloudMeta = item.cloudWatchMeta || {};
+        const meta = {
+          cost: localMeta.cost || cloudMeta.cost || 0,
+          buyAlert: localMeta.buyAlert || cloudMeta.buyAlert || 0,
+          sellAlert: localMeta.sellAlert || cloudMeta.sellAlert || 0
+        };
         const st = getStats(item);
         totalVal += st.latest.youpinSell;
         totalPrev += st.prev.youpinSell;
@@ -1088,7 +1336,7 @@
         const hitSell = meta.sellAlert > 0 && st.latest.youpinSell >= meta.sellAlert;
         if (hitBuy) alerts.push(`${item.name}(抄底)`);
         if (hitSell) alerts.push(`${item.name}(止盈)`);
-        return { item, meta, st, hitBuy, hitSell };
+        return { item, isCloud, meta, st, hitBuy, hitSell };
       });
 
       const tDelta = round2(totalVal - totalPrev);
@@ -1099,7 +1347,7 @@
       tdEl.textContent = `较昨日 ${ts}${fmtMoney(tDelta)} (${ts}${tPct.toFixed(2)}%)`;
       tdEl.className = `kpi-sub tabular ${deltaClass(tDelta)}`;
 
-      document.getElementById('wCountVal').textContent = `${ids.length} 件`;
+      document.getElementById('wCountVal').textContent = `${orderedIds.length} 件`;
       document.getElementById('wUpDown').textContent = `${upCnt} 涨 / ${downCnt} 跌`;
 
       const pnlEl = document.getElementById('wTotalPnl');
@@ -1111,13 +1359,15 @@
 
       const tbody = document.getElementById('watchBody');
       if (rows.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" class="text-center muted" style="padding:36px;">还没有自选饰品，去「每日涨跌幅 Top 50」里点 + 自选 即可添加</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="text-center muted" style="padding:36px;">还没有自选饰品，可在上方搜索任意全网饰品关注，或去 Top 50 榜单点击 + 自选</td></tr>`;
         return;
       }
 
-      tbody.innerHTML = rows.map(({ item, meta, st, hitBuy, hitSell }) => {
+      tbody.innerHTML = rows.map(({ item, isCloud, meta, st, hitBuy, hitSell }) => {
         const sgn = st.pct > 0 ? '+' : '';
         const pnl = meta.cost > 0 ? round2(st.latest.youpinSell - meta.cost) : null;
+        const stType = getItemStattrak(item);
+        const stBadge = stType === 'stattrak' ? '<span class="src-tag st">暗金</span>' : '';
         return `
           <tr>
             <td>
@@ -1126,7 +1376,9 @@
                 <div>
                   <div style="font-weight:600;">${esc(item.name)}</div>
                   <div class="item-wear">
-                    ${esc(item.wear)}
+                    <span>${esc(item.wear)}</span>
+                    ${stBadge}
+                    ${isCloud ? '<span class="src-tag live">云端每2h同步</span>' : '<span class="src-tag">本机自选</span>'}
                     ${hitBuy ? '<span class="pill pill-buy">已到抄底价</span>' : ''}
                     ${hitSell ? '<span class="pill pill-sell">已达止盈价</span>' : ''}
                   </div>
@@ -1143,7 +1395,11 @@
             </td>
             <td class="text-right" style="white-space:nowrap;">
               <button class="btn btn-sm" onclick="openEditWatchModal('${item.id}')">设预警</button>
-              <button class="btn btn-sm btn-danger" onclick="toggleWatch('${item.id}')">移除</button>
+              ${!isCloud && item.csqaqId ? `<button class="btn btn-sm" onclick="openCloudWatchIssue('${esc(item.csqaqId)}')" title="升为云端追踪，换手机也能看且永久追踪">升云端 ↗</button>` : ''}
+              ${isCloud
+                ? `<button class="btn btn-sm btn-danger" onclick="openCloudUnwatchIssue('${esc(item.csqaqId)}', '${esc(item.name)}')">取消追踪 ↗</button>`
+                : `<button class="btn btn-sm btn-danger" onclick="toggleWatch('${item.id}')">移除</button>`
+              }
             </td>
           </tr>
         `;
@@ -1159,9 +1415,9 @@
     }
 
     function openEditWatchModal(id) {
-      const item = (cloudData.market || []).find(m => m.id === id);
+      const item = findItemById(id);
       if (!item) return;
-      const meta = (watchMap && watchMap[id]) || {};
+      const meta = (watchMap && watchMap[id]) || item.cloudWatchMeta || {};
       document.getElementById('ewId').value = id;
       document.getElementById('ewTitle').textContent = `${item.name} · 成本与预警`;
       document.getElementById('ewCost').value = meta.cost || '';
@@ -1236,7 +1492,7 @@
     }
 
     function openDetailModal(id) {
-      const item = (cloudData.market || []).find(m => m.id === id);
+      const item = findItemById(id);
       if (!item) return;
       const st = getStats(item);
       const sgn = st.delta > 0 ? '+' : '';
@@ -1311,9 +1567,19 @@
         const resp = await fetch(`./data/latest.json?t=${Date.now()}`, { cache: 'no-store' });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         cloudData = await resp.json();
+        try {
+          const cResp = await fetch(`./data/catalog.json?t=${Date.now()}`, { cache: 'no-store' });
+          if (cResp.ok) {
+            catalogList = await cResp.json();
+          }
+        } catch (e) {}
+        const cBadge = document.getElementById('catalogCountBadge');
+        if (cBadge) {
+          const totalDict = Math.max(catalogList.length, (cloudData.market || []).length);
+          cBadge.textContent = `本地极速词典 ${totalDict} 件 · 云端支持全网 20,000+ 件`;
+        }
         if (watchMap === null && Array.isArray(cloudData.market)) {
           watchMap = {};
-          cloudData.market.slice(0, 6).forEach(m => { watchMap[m.id] = { cost: 0, buyAlert: 0, sellAlert: 0 }; });
           saveWatchMap();
         }
         renderAll();
