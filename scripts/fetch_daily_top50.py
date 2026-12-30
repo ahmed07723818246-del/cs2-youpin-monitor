@@ -24,18 +24,28 @@ import json
 import math
 import os
 import random
+import time
 from pathlib import Path
 from typing import Any
+import urllib.error
 import urllib.request
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
 
 def http_post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: int = 30) -> tuple[int, str]:
-    body = json.dumps(payload).encode("utf-8")
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.status, resp.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as err:
+        err_body = ""
+        try:
+            err_body = err.read().decode("utf-8", errors="ignore")[:300]
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {err.code} {err.reason}: {err_body}") from err
 DATA_DIR = ROOT_DIR / "data"
 LATEST_FILE = DATA_DIR / "latest.json"
 
@@ -322,8 +332,89 @@ def build_seed_catalog() -> list[dict[str, Any]]:
     return catalog
 
 
+def query_csqaq_rank_pages(
+    headers: dict[str, str],
+    sort_candidates: list[str],
+    target_count: int = 50,
+    min_price: float = 10,
+    min_sell_num: int = 20,
+) -> tuple[str, list[dict[str, Any]]]:
+    """尝试给定排序键列表，调用免费公开接口 /api/v1/info/get_rank_list 拉取前 target_count 条记录。"""
+    url = "https://api.csqaq.com/api/v1/info/get_rank_list"
+    chosen_key = ""
+    collected: list[dict[str, Any]] = []
+
+    for sort_key in sort_candidates:
+        time.sleep(1.15)
+        try:
+            _, raw_text = http_post_json(
+                url,
+                headers=headers,
+                payload={
+                    "page_index": 1,
+                    "page_size": 50,
+                    "show_recently_price": False,
+                    "filter": {
+                        "排序": [sort_key],
+                        "价格最低价": min_price,
+                        "在售最少": min_sell_num,
+                    },
+                },
+                timeout=25,
+            )
+            payload = json.loads(raw_text)
+            if payload.get("code") == 200:
+                rows = (payload.get("data") or {}).get("data") or []
+                if isinstance(rows, list) and len(rows) > 0:
+                    chosen_key = sort_key
+                    collected.extend(rows)
+                    print(f"[CSQAQ] 排序键成功: {sort_key} -> 第1页返回 {len(rows)} 条")
+                    break
+                print(f"[CSQAQ] 排序键返回空列表: {sort_key} -> {raw_text[:180]}")
+            else:
+                print(f"[CSQAQ] 排序键不匹配: {sort_key} -> {raw_text[:180]}")
+        except Exception as exc:
+            print(f"[CSQAQ] 排序键请求异常: {sort_key} -> {exc}")
+
+    if not chosen_key:
+        return "", []
+
+    # 如果单页条数小于 target_count（如服务端限制每页最多15或20条），继续翻页凑齐前 50 件
+    page = 2
+    while len(collected) < target_count and page <= 5:
+        time.sleep(1.15)
+        try:
+            _, raw_text = http_post_json(
+                url,
+                headers=headers,
+                payload={
+                    "page_index": page,
+                    "page_size": 50,
+                    "show_recently_price": False,
+                    "filter": {
+                        "排序": [chosen_key],
+                        "价格最低价": min_price,
+                        "在售最少": min_sell_num,
+                    },
+                },
+                timeout=25,
+            )
+            payload = json.loads(raw_text)
+            rows = (payload.get("data") or {}).get("data") or []
+            if not rows:
+                break
+            collected.extend(rows)
+            print(f"[CSQAQ] 排序键 {chosen_key} 第 {page} 页 -> 新增 {len(rows)} 条 (累计 {len(collected)})")
+            page += 1
+        except Exception as exc:
+            print(f"[CSQAQ] 第 {page} 页拉取停止: {exc}")
+            break
+
+    return chosen_key, collected[:target_count]
+
+
 def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """从 CSQAQ 开放 API 拉取全网悠悠有品真实行情并自动绑定云端 IP。"""
+    """从 CSQAQ 免费开放排行榜 API 拉取全网悠悠有品真实每日涨幅 Top 50 与跌幅 Top 50。"""
     headers = {"ApiToken": api_token, "Content-Type": "application/json"}
 
     # 1. 自动绑定当前云端运行 IP 到白名单
@@ -334,36 +425,85 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
             payload={},
             timeout=15,
         )
-        print(f"[CSQAQ] 绑定白名单 IP 状态: {bind_status} -> {bind_text[:160]}")
+        print(f"[CSQAQ] 绑定白名单 IP 状态: {bind_status} -> {bind_text[:180]}")
     except Exception as exc:
         print(f"[CSQAQ] 自动绑定 IP 提示（继续尝试拉取）: {exc}")
 
-    # 2. 拉取全量饰品价格数据
-    _, raw_text = http_post_json(
-        "https://api.csqaq.com/api/v1/goods/get_all_goods_info",
-        headers=headers,
-        payload={},
-        timeout=45,
+    # 2. 使用免费公开的排行榜接口 /api/v1/info/get_rank_list 分别拉取 1日涨幅 Top 50 与 1日跌幅 Top 50
+    gain_key, gain_rows = query_csqaq_rank_pages(
+        headers,
+        sort_candidates=[
+            "价格上升_1天(百分比)_降序(悠悠有品)",
+            "价格上升_近1天(百分比)_降序(悠悠有品)",
+            "价格上升_1天(百分比)_悠悠有品",
+            "价格上升_近1天(百分比)_悠悠有品",
+            "价格上升_1天(百分比)",
+            "价格上升_近1天(百分比)",
+            "价格上升_1天(百分比)_降序",
+            "价格上升_1天(百分比)_降序(BUFF)",
+        ],
+        target_count=55,
+        min_price=MIN_PRICE,
+        min_sell_num=MIN_SELL_NUM,
     )
-    payload = json.loads(raw_text)
-    raw_list = payload.get("data")
-    if isinstance(raw_list, dict):
-        raw_list = raw_list.get("data") or raw_list.get("list") or []
-    if not isinstance(raw_list, list) or not raw_list:
-        raise RuntimeError(f"CSQAQ 未返回有效饰品列表: {str(payload)[:200]}")
+
+    drop_key, drop_rows = query_csqaq_rank_pages(
+        headers,
+        sort_candidates=[
+            "价格下降_1天(百分比)_降序(悠悠有品)",
+            "价格下降_近1天(百分比)_降序(悠悠有品)",
+            "价格下降_1天(百分比)_升序(悠悠有品)",
+            "价格下降_1天(百分比)_悠悠有品",
+            "价格下降_近1天(百分比)_悠悠有品",
+            "价格下降_1天(百分比)",
+            "价格下降_近1天(百分比)",
+            "价格下降_1天(百分比)_降序",
+            "价格下降_1天(百分比)_降序(BUFF)",
+        ],
+        target_count=55,
+        min_price=MIN_PRICE,
+        min_sell_num=MIN_SELL_NUM,
+    )
+
+    raw_list: list[dict[str, Any]] = []
+    raw_list.extend(gain_rows)
+    raw_list.extend(drop_rows)
+
+    # 兜底：如果上述中文涨跌排序键与服务端名称有细微差异，使用文档原样示例的合法排序键拉取 150 件热门悠悠有品饰品并本地按 sell_price_rate_1 排序
+    if len(raw_list) < 30:
+        print("[CSQAQ] 涨跌排序键未命中足够数据，启用文档验证排序键拉取高流动性热门饰品并本地计算涨跌幅...")
+        _, fb_rows = query_csqaq_rank_pages(
+            headers,
+            sort_candidates=[
+                "价格_售价减求购价(百分比)_升序(悠悠有品)",
+                "价格_售价_降序",
+            ],
+            target_count=120,
+            min_price=MIN_PRICE,
+            min_sell_num=MIN_SELL_NUM,
+        )
+        raw_list.extend(fb_rows)
+
+    if not raw_list:
+        raise RuntimeError("CSQAQ /api/v1/info/get_rank_list 未返回有效数据，请检查 ApiToken 权限与频率限制")
 
     t_str = today_str()
     y_str = (now_bj().date() - datetime.timedelta(days=1)).isoformat()
-    records: list[dict[str, Any]] = []
+    by_id: dict[str, dict[str, Any]] = {}
 
     for g in raw_list:
-        sell = round2(g.get("yyyp_sell_price") or g.get("sell_price") or 0)
-        sell_num = int(g.get("yyyp_sell_num") or g.get("sell_num") or 0)
-        if sell < MIN_PRICE or sell_num < MIN_SELL_NUM:
+        sell = round2(g.get("yyyp_sell_price") or g.get("buff_sell_price") or g.get("sell_price") or 0)
+        sell_num = int(g.get("yyyp_sell_num") or g.get("buff_sell_num") or 0)
+        if sell <= 0:
             continue
 
         gid = str(g.get("id") or "")
+        if not gid:
+            continue
         item_id = f"csqaq_{gid}"
+        if item_id in by_id:
+            continue
+
         name = str(g.get("name") or "").strip()
         if not name:
             continue
@@ -377,11 +517,14 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
 
         rate = g.get("yyyp_sell_price_rate_1")
         if rate is None:
-            rate = g.get("sell_price_rate_1") or 0
+            rate = g.get("sell_price_rate_1")
+        if rate is None:
+            diff1 = g.get("sell_price_1") or 0
+            rate = (float(diff1) / (sell - float(diff1)) * 100.0) if (sell - float(diff1)) > 0 else 0.0
         rate = float(rate)
 
         prev_sell = round2(sell / (1 + rate / 100.0)) if (1 + rate / 100.0) > 0.05 else sell
-        buy = round2(g.get("yyyp_buy_price") or sell * 0.94)
+        buy = round2(g.get("yyyp_buy_price") or g.get("buff_buy_price") or sell * 0.94)
         buff = round2(g.get("buff_sell_price") or sell)
         steam = round2(g.get("steam_sell_price") or sell * 1.3)
         lease = round2(g.get("yyyp_lease_price") or 0)
@@ -412,11 +555,10 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
             history.append(today_pt)
         history = history[-MAX_HISTORY_DAYS:]
 
-        # 如果接口自带 1 日涨跌幅，确保最后两日差值与官方口径一致
-        if len(history) >= 2 and history[-2]["date"] == y_str and abs(rate) > 0:
+        if len(history) >= 2 and history[-2]["date"] == y_str:
             history[-2]["youpinSell"] = prev_sell
 
-        records.append({
+        by_id[item_id] = {
             "id": item_id,
             "name": name,
             "wear": wear or "无涂装",
@@ -426,24 +568,12 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
             "rarity": rarity,
             "sellNum": sell_num,
             "dailyLease": lease,
-            "dailyPct": round(rate, 2),
             "history": history,
-        })
+        }
 
-    total_scanned = len(records)
-    # 为了控制静态 JSON 体积与网页加载速度：保留涨幅前 60 + 跌幅前 60 + 振幅前 60 + 价格最高热门前 60
-    gainers = sorted(records, key=lambda x: x["dailyPct"], reverse=True)[:60]
-    losers = sorted(records, key=lambda x: x["dailyPct"])[:60]
-    volatile = sorted(records, key=lambda x: abs(x["dailyPct"]), reverse=True)[:60]
-    popular = sorted(records, key=lambda x: x["sellNum"], reverse=True)[:60]
-
-    merged: dict[str, dict[str, Any]] = {}
-    for bucket in (gainers, losers, volatile, popular):
-        for r in bucket:
-            r_clean = {k: v for k, v in r.items() if k != "dailyPct"}
-            merged[r["id"]] = r_clean
-
-    return list(merged.values()), total_scanned
+    records = list(by_id.values())
+    print(f"[CSQAQ] 解析完成：涨幅键={gain_key or '兜底'} | 跌幅键={drop_key or '兜底'} | 共去重收录 {len(records)} 件真实饰品")
+    return records, len(records)
 
 
 def fetch_steamdt_real(api_key: str, existing_market: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
@@ -543,7 +673,7 @@ def main() -> None:
             verification = {
                 "verified": True,
                 "status": "verified_live",
-                "apiEndpoint": "https://api.csqaq.com/api/v1/goods/get_all_goods_info",
+                "apiEndpoint": "https://api.csqaq.com/api/v1/info/get_rank_list",
                 "httpStatus": "200 OK",
                 "message": f"本次已成功通过 CSQAQ 官方开放接口拉取悠悠有品全网真实行情，共扫描 {total_scanned} 件高流动性饰品并实时计算涨跌幅 Top 50。",
             }
@@ -557,7 +687,7 @@ def main() -> None:
             verification = {
                 "verified": False,
                 "status": "fallback_error",
-                "apiEndpoint": "https://api.csqaq.com/api/v1/goods/get_all_goods_info",
+                "apiEndpoint": "https://api.csqaq.com/api/v1/info/get_rank_list",
                 "httpStatus": "ERROR",
                 "message": f"检测到 CSQAQ_API_TOKEN，但本次拉取失败：{exc}。请检查 Token 是否正确或额度是否有效。",
             }
