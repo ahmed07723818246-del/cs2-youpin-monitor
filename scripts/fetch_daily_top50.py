@@ -70,7 +70,8 @@ VOLUME_CACHE_FILE = DATA_DIR / "volume_cache.json"
 
 MIN_PRICE = float(os.getenv("MIN_PRICE", "5"))
 MIN_SELL_NUM = int(os.getenv("MIN_SELL_NUM", "10"))
-MAX_CHART_VOL_FETCH = int(os.getenv("MAX_CHART_VOL_FETCH", "200"))
+MAX_CHART_VOL_FETCH = int(os.getenv("MAX_CHART_VOL_FETCH", "80"))
+MAX_CHART_SECONDS = int(os.getenv("MAX_CHART_SECONDS", "120"))
 MAX_HISTORY_DAYS = 30
 
 # 北京时间 UTC+8
@@ -618,6 +619,7 @@ def fetch_csqaq_7d_volume_chart(
     headers: dict[str, str],
     csqaq_id: str,
     use_str_params: list[bool] | None = None,
+    debug_log: bool = False,
 ) -> tuple[int, int] | None:
     """调用 CSQAQ /api/v1/info/chart 拉取单件饰品近7天 Steam 真实日成交量并求和。"""
     url = "https://api.csqaq.com/api/v1/info/chart"
@@ -637,41 +639,51 @@ def fetch_csqaq_7d_volume_chart(
                 "period": period_val,
                 "style": "all_style",
             },
-            timeout=20,
+            timeout=18,
         )
         return json.loads(raw_text)
 
+    payload: dict[str, Any] = {}
+    last_err = ""
     try:
         payload = _request(str_mode)
         if payload.get("code") != 200 and not str_mode:
+            if debug_log:
+                print(f"[CSQAQ] chart int模式返回: code={payload.get('code')} msg={payload.get('msg')}，尝试str模式")
             payload = _request(True)
             if payload.get("code") == 200 and use_str_params is not None:
                 use_str_params[0] = True
-    except Exception:
+    except Exception as exc:
+        last_err = str(exc)
         if not str_mode:
             try:
                 payload = _request(True)
                 if payload.get("code") == 200 and use_str_params is not None:
                     use_str_params[0] = True
-            except Exception:
-                return None
-        else:
-            return None
+                last_err = ""
+            except Exception as exc2:
+                last_err = str(exc2)
 
-    if payload.get("code") != 200:
+    if last_err or payload.get("code") != 200:
+        if debug_log:
+            print(f"[CSQAQ] chart 探测失败 id={csqaq_id}: err={last_err} payload={str(payload)[:200]}")
         return None
     main_data = (payload.get("data") or {}).get("main_data")
     if not isinstance(main_data, list):
+        if debug_log:
+            print(f"[CSQAQ] chart 无 main_data id={csqaq_id}: keys={list((payload.get('data') or {}).keys())}")
         return None
     nums = [v for v in (_safe_int_val(x) for x in main_data) if v is not None]
+    if debug_log:
+        print(f"[CSQAQ] chart 首条实测成功 id={csqaq_id}: 原始点数={len(nums)} | 近7天={nums[-7:]}")
     if not nums:
         return (0, 0)
     last7 = nums[-7:]
     return (sum(last7), last7[-1])
 
 
-def fetch_csqaq_daily_volume_map(headers: dict[str, str], max_pages: int = 12) -> tuple[dict[str, int], bool]:
-    """用 get_rank_list (page_size=500) 按 Steam 日成交量倒序扫榜，十余秒获取全市场前 6,000 件活跃饰品的真实日成交量。"""
+def fetch_csqaq_daily_volume_map(headers: dict[str, str], max_pages: int = 8) -> tuple[dict[str, int], bool]:
+    """用 get_rank_list (page_size=500) 按 Steam 日成交量倒序扫榜，快速获取全市场前 4,000 件活跃饰品的真实日成交量。"""
     url = "https://api.csqaq.com/api/v1/info/get_rank_list"
     vol_map: dict[str, int] = {}
     reached_low = False
@@ -718,7 +730,10 @@ def fetch_csqaq_daily_volume_map(headers: dict[str, str], max_pages: int = 12) -
                         sample_vals.append(v)
 
             if page == 1:
-                print(f"[CSQAQ] Steam日成交量扫榜第1页: msg={msg} | 返回={len(rows)}条 | 头部日成交={sample_vals}")
+                extra_keys = f" | row0_keys={list(rows[0].keys())[:15]}" if not sample_vals else ""
+                print(f"[CSQAQ] Steam日成交量扫榜第1页: msg={msg} | 返回={len(rows)}条 | 头部日成交={sample_vals}{extra_keys}")
+                if not sample_vals:
+                    break
             if len(rows) < 500 or (page_min is not None and page_min <= 1):
                 reached_low = True
                 break
@@ -776,8 +791,8 @@ def enrich_7d_volumes(
     week_cutoff = (now_bj().date() - datetime.timedelta(days=7)).isoformat()
     cache = load_volume_cache()
 
-    # 1. 快速全网日成交量扫榜（~12 秒覆盖前 6,000 件最活跃饰品）
-    daily_map, reached_low = fetch_csqaq_daily_volume_map(headers, max_pages=12)
+    # 1. 快速全网日成交量扫榜（覆盖前 4,000 件最活跃饰品）
+    daily_map, reached_low = fetch_csqaq_daily_volume_map(headers, max_pages=8)
 
     all_items = list(cloud_watchlist) + list(records)
     by_cid: dict[str, list[dict[str, Any]]] = {}
@@ -795,7 +810,7 @@ def enrich_7d_volumes(
             daily[t_str] = 0
             entry["vol1d"] = 0
 
-    # 2. 按展示优先级排队，对今日尚未拉取过精确 7 日成交图表的头部饰品调用 /api/v1/info/chart
+    # 2. 按展示优先级排队，对今日尚未拉取过精确 7 日成交图表的头部饰品调用 /api/v1/info/chart（严格限时 MAX_CHART_SECONDS）
     priority_cids: list[str] = []
     seen_cids: set[str] = set()
 
@@ -806,30 +821,34 @@ def enrich_7d_volumes(
                 seen_cids.add(cid)
                 priority_cids.append(cid)
 
-    # (a) 云端自选最高优先
     _enqueue(cloud_watchlist)
-    # (b) 全市场涨幅前 35 + 跌幅前 35
     sorted_desc = sorted(records, key=_item_daily_pct, reverse=True)
     sorted_asc = sorted(records, key=_item_daily_pct)
-    _enqueue(sorted_desc[:35])
-    _enqueue(sorted_asc[:35])
-    # (c) 每个主要大类各自涨幅前 20 + 跌幅前 20
+    _enqueue(sorted_desc[:30])
+    _enqueue(sorted_asc[:30])
     for cat_name in ("刀具", "手套", "步枪", "狙击枪", "手枪", "微冲/霰弹", "印花/箱子", "探员"):
         cat_items = [r for r in records if r.get("category") == cat_name]
-        _enqueue(sorted(cat_items, key=_item_daily_pct, reverse=True)[:20])
-        _enqueue(sorted(cat_items, key=_item_daily_pct)[:20])
-    # (d) 其余全部饰品
+        _enqueue(sorted(cat_items, key=_item_daily_pct, reverse=True)[:15])
+        _enqueue(sorted(cat_items, key=_item_daily_pct)[:15])
     _enqueue(records)
 
     use_str_params = [False]
     fetched_now = 0
+    attempts = 0
+    consec_fails = 0
+    start_ts = time.monotonic()
+
     for cid in priority_cids:
-        if fetched_now >= MAX_CHART_VOL_FETCH:
+        if attempts >= MAX_CHART_VOL_FETCH:
+            break
+        if time.monotonic() - start_ts >= MAX_CHART_SECONDS:
+            print(f"[CSQAQ] 达到近7天图表时间预算 ({MAX_CHART_SECONDS}s)，本次已精确拉取 {fetched_now} 件，其余将在后续2小时周期自动补全")
             break
         entry = cache.get(cid) or {}
         if entry.get("date") == t_str and entry.get("vol7d") is not None:
             continue
-        res = fetch_csqaq_7d_volume_chart(headers, cid, use_str_params=use_str_params)
+        attempts += 1
+        res = fetch_csqaq_7d_volume_chart(headers, cid, use_str_params=use_str_params, debug_log=(attempts <= 2))
         if res is not None:
             v7, v1 = res
             entry = cache.setdefault(cid, {})
@@ -838,6 +857,12 @@ def enrich_7d_volumes(
             entry["date"] = t_str
             entry.setdefault("daily", {})[t_str] = entry["vol1d"]
             fetched_now += 1
+            consec_fails = 0
+        else:
+            consec_fails += 1
+            if consec_fails >= 3:
+                print(f"[CSQAQ] /api/v1/info/chart 连续失败 {consec_fails} 次，中止本轮精确图表拉取并回退日成交扫榜")
+                break
 
     # 3. 回填到每一条记录
     exact_count = 0

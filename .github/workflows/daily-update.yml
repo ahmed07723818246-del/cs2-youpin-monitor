@@ -25,7 +25,7 @@ jobs:
         env:
           CSQAQ_API_TOKEN: ${{ secrets.CSQAQ_API_TOKEN }}
           STEAMDT_API_KEY: ${{ secrets.STEAMDT_API_KEY }}
-        run: python scripts/fetch_daily_top50.py
+        run: python -u scripts/fetch_daily_top50.py
 
       - name: 提交最新行情快照（如有更新）
         run: |
