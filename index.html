@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>悠悠有品 CS2 饰品每日行情监测 · 每日涨跌幅 Top 50</title>
-  <meta name="description" content="云端每日自动追踪悠悠有品 CS2 饰品价格变化，专门检索每日涨幅前50与跌幅前50饰品榜单，支持自选监控、历史走势与多平台比价。" />
+  <title>悠悠有品 CS2 饰品行情监测 · 每2小时更新 · 涨跌幅 Top 50</title>
+  <meta name="description" content="每2小时自动监测悠悠有品 CS2 饰品价格变化，专门检索涨幅前50与跌幅前50饰品榜单，内置数据真实性校验看板、原站一键比对与历史走势图。" />
   <style>
     :root {
       --bg: #0f1218;
@@ -19,6 +19,14 @@
       --up: #ef4444;
       --down: #10b981;
       --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.10);
+      --warn-border: rgba(245, 158, 11, 0.35);
+      --live: #10b981;
+      --live-bg: rgba(16, 185, 129, 0.10);
+      --live-border: rgba(16, 185, 129, 0.35);
+      --err: #ef4444;
+      --err-bg: rgba(239, 68, 68, 0.10);
+      --err-border: rgba(239, 68, 68, 0.35);
       --chart-1: #3b82f6;
       --chart-2: #10b981;
       --chart-3: #f59e0b;
@@ -36,275 +44,173 @@
       --primary-fg: #ffffff;
       --up: #dc2626;
       --down: #059669;
-      --warn: #d97706;
+      --warn: #b45309;
+      --warn-bg: rgba(245, 158, 11, 0.08);
+      --warn-border: rgba(217, 119, 6, 0.35);
+      --live: #047857;
+      --live-bg: rgba(16, 185, 129, 0.08);
+      --live-border: rgba(5, 150, 105, 0.35);
+      --err: #b91c1c;
+      --err-bg: rgba(239, 68, 68, 0.08);
+      --err-border: rgba(220, 38, 38, 0.35);
       --chart-1: #2563eb;
       --chart-2: #059669;
       --chart-3: #d97706;
       --shadow: 0 2px 12px rgba(15, 23, 42, 0.06);
     }
-    [data-color="intl"] {
-      --up: #10b981;
-      --down: #ef4444;
-    }
-    [data-theme="light"][data-color="intl"] {
-      --up: #059669;
-      --down: #dc2626;
-    }
+    [data-color="intl"] { --up: #10b981; --down: #ef4444; }
+    [data-theme="light"][data-color="intl"] { --up: #059669; --down: #dc2626; }
 
     * { box-sizing: border-box; }
     body {
-      margin: 0;
-      padding: 0;
-      background: var(--bg);
-      color: var(--text);
+      margin: 0; padding: 0;
+      background: var(--bg); color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
-      font-size: 14px;
-      line-height: 1.5;
+      font-size: 14px; line-height: 1.5;
       -webkit-font-smoothing: antialiased;
     }
     .tabular { font-variant-numeric: tabular-nums; }
-    .container {
-      max-width: 1240px;
-      margin: 0 auto;
-      padding: 16px;
-    }
-    @media (min-width: 640px) {
-      .container { padding: 24px; }
-    }
+    .container { max-width: 1240px; margin: 0 auto; padding: 16px; }
+    @media (min-width: 640px) { .container { padding: 24px; } }
 
-    /* 顶部栏 */
     header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand-icon {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: var(--primary); color: var(--primary-fg);
+      display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 15px; flex-shrink: 0;
+    }
+    h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+    .meta-line { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 12px; border-radius: 8px; font-size: 12px; font-weight: 500;
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      cursor: pointer; transition: background 0.15s, opacity 0.15s; text-decoration: none;
+    }
+    .btn:hover { background: var(--card-hover); }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+    .btn-danger { color: #ef4444; }
+
+    /* 数据真实性校验交互看板 */
+    .trust-card {
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: var(--shadow);
+    }
+    .trust-card.state-demo { background: var(--warn-bg); border-color: var(--warn-border); }
+    .trust-card.state-live { background: var(--live-bg); border-color: var(--live-border); }
+    .trust-card.state-error { background: var(--err-bg); border-color: var(--err-border); }
+
+    .trust-top {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 16px;
+      gap: 10px;
     }
-    .brand {
+    .trust-title-row {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: wrap;
     }
-    .brand-icon {
-      width: 34px;
-      height: 34px;
-      border-radius: 9px;
-      background: var(--primary);
-      color: var(--primary-fg);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 700;
-      font-size: 15px;
-      flex-shrink: 0;
-    }
-    h1 {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
-    }
-    .meta-line {
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 4px;
-    }
-    .badge {
+    .trust-pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       padding: 3px 10px;
       border-radius: 999px;
       font-size: 12px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--muted);
-      cursor: pointer;
+      font-weight: 600;
     }
-    .badge-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--warn);
-    }
-    .badge-dot.live { background: #10b981; }
+    .trust-pill.demo { background: rgba(245, 158, 11, 0.2); color: var(--warn); }
+    .trust-pill.live { background: rgba(16, 185, 129, 0.2); color: var(--live); }
+    .trust-pill.error { background: rgba(239, 68, 68, 0.2); color: var(--err); }
 
-    .actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 7px 12px;
-      border-radius: 8px;
-      font-size: 12px;
-      font-weight: 500;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
-      cursor: pointer;
-      transition: background 0.15s, opacity 0.15s;
-      text-decoration: none;
-    }
-    .btn:hover { background: var(--card-hover); }
-    .btn-primary {
-      background: var(--primary);
-      border-color: var(--primary);
-      color: var(--primary-fg);
-    }
-    .btn-primary:hover { background: var(--primary-hover); }
-    .btn-sm { padding: 5px 10px; font-size: 12px; }
-    .btn-danger { color: #ef4444; }
-
-    /* 提示条 */
-    .notice-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 10px 14px;
-      border-radius: 10px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      margin-bottom: 16px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .notice-bar strong { color: var(--text); }
-
-    /* 主导航标签 */
-    .main-nav {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 16px;
-    }
-    .seg-control {
-      display: inline-flex;
-      padding: 4px;
-      border-radius: 10px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      gap: 4px;
-    }
-    .seg-btn {
-      padding: 6px 14px;
-      border-radius: 7px;
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: all 0.15s;
-    }
-    .seg-btn.active {
-      background: var(--primary);
-      color: var(--primary-fg);
-    }
-
-    /* KPI 网格 */
-    .kpi-grid {
+    .trust-metrics {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
-      margin-bottom: 16px;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
     }
-    @media (min-width: 960px) {
-      .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    @media (min-width: 820px) {
+      .trust-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     }
+    .trust-kv { display: flex; flex-direction: column; gap: 2px; }
+    .trust-k { color: var(--muted); font-size: 12px; }
+    .trust-v { font-weight: 600; color: var(--text); }
+
+    .notice-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 10px 14px; border-radius: 10px;
+      background: var(--card); border: 1px solid var(--border);
+      margin-bottom: 16px; font-size: 12px; color: var(--muted);
+    }
+
+    .main-nav {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 16px;
+    }
+    .seg-control {
+      display: inline-flex; padding: 4px; border-radius: 10px;
+      background: var(--card); border: 1px solid var(--border); gap: 4px;
+    }
+    .seg-btn {
+      padding: 6px 14px; border-radius: 7px; border: none; background: transparent;
+      color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; transition: all 0.15s;
+    }
+    .seg-btn.active { background: var(--primary); color: var(--primary-fg); }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px;
+    }
+    @media (min-width: 960px) { .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
     .kpi-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px 16px;
-      box-shadow: var(--shadow);
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow);
     }
     .kpi-label { font-size: 12px; color: var(--muted); }
-    .kpi-value {
-      font-size: 20px;
-      font-weight: 700;
-      margin-top: 6px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .kpi-value-sm {
-      font-size: 15px;
-      font-weight: 600;
-      margin-top: 6px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+    .kpi-value { font-size: 20px; font-weight: 700; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kpi-value-sm { font-size: 15px; font-weight: 600; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
 
-    /* 面板与表格 */
     .panel {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      overflow: hidden;
-      box-shadow: var(--shadow);
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; overflow: hidden; box-shadow: var(--shadow);
     }
-    .toolbar {
-      padding: 14px 16px;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .toolbar-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
+    .toolbar { padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+    .toolbar-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
     .input, .select {
-      padding: 7px 11px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--text);
-      font-size: 12px;
-      outline: none;
+      padding: 7px 11px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 12px; outline: none;
     }
     .input:focus, .select:focus { border-color: var(--primary); }
     .input-grow { flex: 1; min-width: 170px; }
 
     .table-wrap { overflow-x: auto; }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
-    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th {
-      text-align: left;
-      padding: 10px 12px;
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--muted);
-      background: var(--bg);
-      border-bottom: 1px solid var(--border);
-      white-space: nowrap;
+      text-align: left; padding: 10px 12px; font-size: 12px; font-weight: 500;
+      color: var(--muted); background: var(--bg); border-bottom: 1px solid var(--border); white-space: nowrap;
     }
-    td {
-      padding: 10px 12px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: middle;
-    }
+    td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
     tbody tr { transition: background 0.12s; }
     tbody tr:hover { background: var(--card-hover); }
     tbody tr:last-child td { border-bottom: none; }
@@ -316,46 +222,27 @@
     .muted { color: var(--muted); }
 
     .rank-num {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--muted);
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 24px; height: 24px; border-radius: 50%; font-size: 12px; font-weight: 600; color: var(--muted);
     }
-    .rank-top {
-      background: var(--primary);
-      color: var(--primary-fg);
-    }
-    .item-title-cell {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      cursor: pointer;
-    }
-    .rarity-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      flex-shrink: 0;
-    }
+    .rank-top { background: var(--primary); color: var(--primary-fg); }
+    .item-title-cell { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+    .rarity-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
     .r-gold { background: #d97706; }
     .r-red { background: #dc2626; }
     .r-pink { background: #db2777; }
     .r-purple { background: #7c3aed; }
     .r-blue { background: #2563eb; }
 
-    .item-wear { font-size: 12px; color: var(--muted); margin-top: 2px; }
-    .pill {
-      display: inline-block;
-      padding: 1px 6px;
-      border-radius: 4px;
-      font-size: 12px;
-      font-weight: 500;
+    .item-wear { font-size: 12px; color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .src-tag {
+      display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 11px;
+      border: 1px solid var(--border); color: var(--muted);
     }
+    .src-tag.live { border-color: var(--live-border); color: var(--live); background: var(--live-bg); }
+    .src-tag.demo { border-color: var(--warn-border); color: var(--warn); background: var(--warn-bg); }
+
+    .pill { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 12px; font-weight: 500; }
     .pill-buy { background: rgba(16, 185, 129, 0.18); color: #10b981; }
     .pill-sell { background: rgba(239, 68, 68, 0.18); color: #ef4444; }
 
@@ -363,108 +250,49 @@
     .hide-md { display: none; }
     @media (min-width: 640px) { .hide-sm { display: table-cell; } }
     @media (min-width: 900px) { .hide-md { display: table-cell; } }
-
     .hidden { display: none !important; }
 
-    /* 弹窗 */
     .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 50;
-      background: rgba(0, 0, 0, 0.6);
-      backdrop-filter: blur(2px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 12px;
+      position: fixed; inset: 0; z-index: 50;
+      background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(2px);
+      display: flex; align-items: center; justify-content: center; padding: 12px;
     }
     .modal {
-      width: 100%;
-      max-width: 680px;
-      max-height: 90vh;
-      overflow-y: auto;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      width: 100%; max-width: 740px; max-height: 90vh; overflow-y: auto;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 20px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
     }
     .modal-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 16px;
-      gap: 10px;
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 16px; gap: 10px;
     }
     .modal-title { margin: 0; font-size: 16px; font-weight: 600; }
 
-    .stat-strip {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-      margin-bottom: 16px;
-    }
-    @media (min-width: 600px) {
-      .stat-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    }
-    .stat-box {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 12px;
-    }
+    .stat-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+    @media (min-width: 600px) { .stat-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    .stat-box { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
 
-    .form-grid {
-      display: grid;
-      grid-template-columns: repeat(1, minmax(0, 1fr));
-      gap: 10px;
-    }
-    @media (min-width: 560px) {
-      .form-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .form-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    }
-    .field label {
-      display: block;
-      font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 4px;
-    }
-    .field input, .field select { width: 100%; }
+    .form-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .field input { width: 100%; }
 
     .step-card {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 14px;
-      margin-bottom: 10px;
-      font-size: 13px;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; font-size: 13px;
     }
     .step-card code {
-      background: var(--card);
-      border: 1px solid var(--border);
-      padding: 1px 6px;
-      border-radius: 5px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
+      background: var(--card); border: 1px solid var(--border);
+      padding: 1px 6px; border-radius: 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
     }
     .link { color: #3b82f6; text-decoration: none; }
     .link:hover { text-decoration: underline; }
 
     footer {
-      margin-top: 20px;
-      padding: 14px 16px;
-      border-radius: 12px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      font-size: 12px;
-      color: var(--muted);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
+      margin-top: 20px; padding: 14px 16px; border-radius: 12px;
+      background: var(--card); border: 1px solid var(--border);
+      font-size: 12px; color: var(--muted);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
     }
   </style>
 </head>
@@ -475,33 +303,56 @@
       <div>
         <div class="brand">
           <div class="brand-icon">悠</div>
-          <h1>悠悠有品 CS2 饰品每日监测</h1>
-          <button class="badge" onclick="openGuideModal()" title="查看如何配置免费真实行情 API">
-            <span id="modeDot" class="badge-dot"></span>
-            <span id="modeLabel">加载中...</span>
-          </button>
+          <h1>悠悠有品 CS2 饰品行情监测</h1>
         </div>
         <div class="meta-line">
-          云端更新时间：<span id="updatedAtText" class="tabular">--</span>
+          自动同步周期：<strong>每 2 小时自动刷新</strong>（每日 12 次）
           <span style="margin: 0 6px; opacity: .4;">|</span>
-          扫描饰品数：<span id="scannedText" class="tabular">--</span>
+          上次更新：<span id="updatedAtText" class="tabular">--</span>
         </div>
       </div>
 
       <div class="actions">
         <button class="btn" onclick="toggleColorScheme()" id="colorToggleBtn">红涨绿跌</button>
         <button class="btn" onclick="toggleTheme()" id="themeToggleBtn">浅色模式</button>
+        <button class="btn" onclick="openVerifyModal()">数据真伪校验</button>
         <button class="btn btn-primary" onclick="openGuideModal()">配置真实 API</button>
       </div>
     </header>
 
-    <!-- 演示模式友好提示 -->
-    <div id="demoNotice" class="notice-bar hidden">
-      <div>
-        <strong>当前展示演示数据：</strong>网站与每日自动更新云端任务已全部就绪！随时填入免费的 <strong>CSQAQ ApiToken</strong>，每天北京时间 09:00 与 21:00 自动刷新真实悠悠有品全网 Top 50。
+    <!-- 数据真实性交互状态看板（一眼区分演示数据 vs 真实悠悠有品数据） -->
+    <section id="trustCard" class="trust-card state-demo">
+      <div class="trust-top">
+        <div class="trust-title-row">
+          <span id="trustPill" class="trust-pill demo">加载数据源状态中...</span>
+          <span id="trustSummaryText" style="font-size:13px;font-weight:500;">正在读取最新同步校验信息...</span>
+        </div>
+        <div class="actions">
+          <button class="btn btn-sm" onclick="reloadCloudData(true)">检查云端最新数据</button>
+          <button class="btn btn-sm" onclick="openVerifyModal()">校验详情 / 原站比对</button>
+          <button id="trustActionBtn" class="btn btn-sm btn-primary" onclick="openGuideModal()">去接入真实行情</button>
+        </div>
       </div>
-      <button class="btn btn-sm btn-primary" onclick="openGuideModal()">2 分钟配置指南</button>
-    </div>
+
+      <div class="trust-metrics tabular">
+        <div class="trust-kv">
+          <span class="trust-k">当前数据来源</span>
+          <span id="tmProvider" class="trust-v">--</span>
+        </div>
+        <div class="trust-kv">
+          <span class="trust-k">接口响应 / 扫描规模</span>
+          <span id="tmStatus" class="trust-v">--</span>
+        </div>
+        <div class="trust-kv">
+          <span class="trust-k">最近同步时间</span>
+          <span id="tmUpdated" class="trust-v">--</span>
+        </div>
+        <div class="trust-kv">
+          <span class="trust-k">下次每2小时自动同步</span>
+          <span id="tmCountdown" class="trust-v">--</span>
+        </div>
+      </div>
+    </section>
 
     <!-- Toast 提示 -->
     <div id="toastBar" class="notice-bar hidden">
@@ -516,7 +367,7 @@
         <button id="navWatch" class="seg-btn" onclick="switchView('watchlist')">我的自选监控 (<span id="watchCount">0</span>)</button>
       </div>
       <div class="actions">
-        <button class="btn btn-sm" onclick="reloadCloudData()">刷新云端数据</button>
+        <a class="btn btn-sm" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/actions" target="_blank" rel="noopener">手动触发云端抓取 ↗</a>
         <button class="btn btn-sm" onclick="exportCurrentCSV()">导出 CSV 表格</button>
       </div>
     </nav>
@@ -554,7 +405,7 @@
               <button id="tabLosers" class="seg-btn" onclick="setRankMode('losers')">跌幅最多 Top 50</button>
               <button id="tabVolatile" class="seg-btn" onclick="setRankMode('volatile')">振幅最大 Top 50</button>
             </div>
-            <div class="muted" style="font-size:12px;">点击任意饰品行可查看历史走势与多平台比价</div>
+            <div class="muted" style="font-size:12px;">点击任意饰品行可查看走势图并一键跳转悠悠有品/CSQAQ核对实价</div>
           </div>
 
           <div class="toolbar-row">
@@ -583,7 +434,7 @@
             <thead>
               <tr>
                 <th class="text-center" style="width:52px;">排名</th>
-                <th>饰品名称 / 磨损</th>
+                <th>饰品名称 / 磨损 / 来源</th>
                 <th class="hide-md">品类</th>
                 <th class="text-right hide-sm">昨日参考价</th>
                 <th class="text-right">悠悠今日底价</th>
@@ -594,7 +445,7 @@
               </tr>
             </thead>
             <tbody id="top50Body" class="tabular">
-              <tr><td colspan="9" class="text-center muted" style="padding:36px;">正在加载每日行情数据...</td></tr>
+              <tr><td colspan="9" class="text-center muted" style="padding:36px;">正在加载行情数据...</td></tr>
             </tbody>
           </table>
         </div>
@@ -629,7 +480,7 @@
       <div class="panel">
         <div class="toolbar">
           <div class="toolbar-row">
-            <strong>我的自选饰品（保存在当前设备浏览器，价格自动同步云端每日快照）</strong>
+            <strong>我的自选饰品（价格随云端每 2 小时自动同步）</strong>
             <button class="btn btn-sm btn-primary" onclick="switchView('top50')">从 Top 50 添加饰品</button>
           </div>
         </div>
@@ -653,14 +504,28 @@
 
     <footer>
       <div>
-        数据由 GitHub Actions 每天北京时间 09:00 与 21:00 自动拉取并发布至 GitHub Pages · 0 元免费托管
+        由 GitHub Actions <strong>每 2 小时自动拉取一次</strong>（北京时间偶数整点）并发布至 GitHub Pages · 0 元免费托管
       </div>
       <div>
-        <a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor" target="_blank" rel="noopener">查看 GitHub 仓库</a>
+        <a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor" target="_blank" rel="noopener">GitHub 仓库</a>
         <span style="margin:0 6px;opacity:.4;">|</span>
-        <a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/actions" target="_blank" rel="noopener">手动立即刷新任务</a>
+        <a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/actions" target="_blank" rel="noopener">查看定时运行日志</a>
       </div>
     </footer>
+  </div>
+
+  <!-- 数据真实性校验中心弹窗 -->
+  <div id="verifyModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeVerifyModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title">数据源真实性校验中心 & 抓取日志</h2>
+          <div class="muted" style="font-size:12px;margin-top:2px;">让你 100% 确认当前页面数据是真实悠悠有品行情还是演示数据</div>
+        </div>
+        <button class="btn btn-sm" onclick="closeVerifyModal()">关闭</button>
+      </div>
+      <div id="verifyModalBody"></div>
+    </div>
   </div>
 
   <!-- 单品详情与历史走势弹窗 -->
@@ -712,23 +577,24 @@
   <div id="guideModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeGuideModal()">
     <div class="modal">
       <div class="modal-header">
-        <h2 class="modal-title">2 分钟切换为「真实悠悠有品每日 Top 50」</h2>
+        <h2 class="modal-title">2 分钟接入「真实悠悠有品行情」（填一次，全设备自动同步）</h2>
         <button class="btn btn-sm" onclick="closeGuideModal()">关闭</button>
       </div>
       <div class="step-card">
-        <strong>第 1 步：免费领一个 CSQAQ ApiToken</strong><br/>
-        打开 <a class="link" href="https://csqaq.com" target="_blank" rel="noopener">csqaq.com</a> 免费注册登录 → 点击右上角头像 → 复制你的 <code>ApiToken</code>（支持全网悠悠有品涨跌幅 Top 50，且我们的云端脚本会自动绑定运行 IP）。
+        <strong>第 1 步：免费领取 CSQAQ ApiToken</strong><br/>
+        打开 <a class="link" href="https://csqaq.com" target="_blank" rel="noopener">csqaq.com</a> 免费注册登录 → 点击右上角头像 → 复制你的 <code>ApiToken</code>（支持全网悠悠有品实时价格与涨跌幅 Top 50，脚本会自动绑定云端 IP）。
       </div>
       <div class="step-card">
-        <strong>第 2 步：把密钥填进你的 GitHub 安全保险箱（别人看不到）</strong><br/>
-        1. 点击直达设置页：<a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/settings/secrets/actions" target="_blank" rel="noopener">打开 GitHub Secrets 设置页 →</a><br/>
-        2. 点击绿色的 <strong>New repository secret</strong><br/>
+        <strong>第 2 步：把密钥存进 GitHub 云端保险箱（只填一次，全设备永久生效）</strong><br/>
+        1. 点击直达：<a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/settings/secrets/actions" target="_blank" rel="noopener">打开 GitHub Secrets 设置页 →</a><br/>
+        2. 点击 <strong>New repository secret</strong><br/>
         3. Name 填 <code>CSQAQ_API_TOKEN</code>，Secret 粘贴你的 ApiToken，点击 <strong>Add secret</strong> 保存。<br/>
-        <span class="muted">（如果你更喜欢用 SteamDT 的免费 Key，Name 填 <code>STEAMDT_API_KEY</code> 即可）</span>
+        <span class="muted">（若改用 SteamDT 的免费 Key，Name 填 <code>STEAMDT_API_KEY</code> 即可）</span>
       </div>
       <div class="step-card">
-        <strong>第 3 步：点击立即运行一次，马上看到真实行情</strong><br/>
-        打开 <a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/actions" target="_blank" rel="noopener">GitHub Actions 任务页 →</a> → 点左侧 <strong>每日更新悠悠有品 CS2 行情与 Top 50</strong> → 点右侧 <strong>Run workflow</strong>，等 30 秒后刷新本网页即可！以后每天 09:00 和 21:00 会全自动更新。
+        <strong>第 3 步：立刻触发一次抓取，验证绿灯变亮！</strong><br/>
+        打开 <a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/actions" target="_blank" rel="noopener">GitHub Actions 页面 →</a> → 点左侧 <strong>每2小时更新悠悠有品 CS2 行情与 Top 50</strong> → 点右侧 <strong>Run workflow</strong>。<br/>
+        等约 30 秒刷新本页面，顶部状态看板变成 <strong>绿色「✅ 已验证真实行情」</strong>，即代表全网数据已真实接入！此后每 2 小时自动刷新一次。
       </div>
     </div>
   </div>
@@ -737,33 +603,26 @@
     const WATCH_KEY = 'youpin_cloud_watch_v1';
     const PREF_KEY = 'youpin_cloud_pref_v1';
 
-    let cloudData = { mode: 'demo', providerLabel: '加载中', updatedAt: '--', totalScanned: 0, market: [] };
+    let cloudData = {
+      mode: 'demo', verified: false, provider: 'Demo', providerLabel: '加载中',
+      updateIntervalHours: 2, updatedAt: '--', totalScanned: 0,
+      verification: {}, syncLogs: [], market: []
+    };
     let currentView = 'top50';
     let rankMode = 'gainers';
     let prefs = loadPrefs();
-    let watchMap = loadWatchMap(); // { [id]: { cost, buyAlert, sellAlert } }
+    let watchMap = loadWatchMap();
 
     function loadPrefs() {
-      try {
-        return { theme: 'dark', color: 'cn', ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') };
-      } catch (e) { return { theme: 'dark', color: 'cn' }; }
+      try { return { theme: 'dark', color: 'cn', ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; }
+      catch (e) { return { theme: 'dark', color: 'cn' }; }
     }
-
-    function savePrefs() {
-      try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) {}
-    }
-
+    function savePrefs() { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) {} }
     function loadWatchMap() {
-      try {
-        const raw = localStorage.getItem(WATCH_KEY);
-        if (raw) return JSON.parse(raw);
-      } catch (e) {}
-      return null; // null 表示首次访问，加载数据后默认关注前 5 件热门
+      try { const raw = localStorage.getItem(WATCH_KEY); if (raw) return JSON.parse(raw); } catch (e) {}
+      return null;
     }
-
-    function saveWatchMap() {
-      try { localStorage.setItem(WATCH_KEY, JSON.stringify(watchMap || {})); } catch (e) {}
-    }
+    function saveWatchMap() { try { localStorage.setItem(WATCH_KEY, JSON.stringify(watchMap || {})); } catch (e) {} }
 
     function applyPrefs() {
       document.documentElement.setAttribute('data-theme', prefs.theme);
@@ -771,23 +630,10 @@
       document.getElementById('themeToggleBtn').textContent = prefs.theme === 'dark' ? '浅色模式' : '深色模式';
       document.getElementById('colorToggleBtn').textContent = prefs.color === 'cn' ? '红涨绿跌' : '绿涨红跌';
     }
-
-    function toggleTheme() {
-      prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark';
-      savePrefs();
-      applyPrefs();
-      renderAll();
-    }
-
-    function toggleColorScheme() {
-      prefs.color = prefs.color === 'cn' ? 'intl' : 'cn';
-      savePrefs();
-      applyPrefs();
-      renderAll();
-    }
+    function toggleTheme() { prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark'; savePrefs(); applyPrefs(); renderAll(); }
+    function toggleColorScheme() { prefs.color = prefs.color === 'cn' ? 'intl' : 'cn'; savePrefs(); applyPrefs(); renderAll(); }
 
     function round2(n) { return Math.round(Number(n) * 100) / 100; }
-
     function fmtMoney(n) {
       if (n === null || n === undefined || isNaN(n)) return '--';
       const abs = Math.abs(n);
@@ -796,33 +642,31 @@
         : abs.toFixed(abs % 1 === 0 ? 0 : 2);
       return (n < 0 ? '-¥' : '¥') + formatted;
     }
-
     function esc(s) {
       return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
-
     function getStats(item) {
       const h = item.history || [];
-      const latest = h[h.length - 1] || { date: '--', youpinSell: 0, youpinBuy: 0, buffSell: 0, steamSell: 0 };
+      const latest = h[h.length - 1] || { date: '--', youpinSell: 0, youpinBuy: 0, buffSell: 0, steamSell: 0, source: '演示' };
       const prev = h.length >= 2 ? h[h.length - 2] : latest;
       const delta = round2(latest.youpinSell - prev.youpinSell);
       const pct = prev.youpinSell > 0 ? (delta / prev.youpinSell) * 100 : 0;
       const leaseApr = latest.youpinSell > 0 && item.dailyLease > 0 ? ((item.dailyLease * 365) / latest.youpinSell) * 100 : 0;
       return { latest, prev, delta, pct, leaseApr };
     }
-
-    function deltaClass(v) {
-      if (v > 0) return 'up';
-      if (v < 0) return 'down';
-      return 'muted';
-    }
-
-    function showToast(msg) {
-      document.getElementById('toastMsg').textContent = msg;
-      document.getElementById('toastBar').classList.remove('hidden');
-    }
-
+    function deltaClass(v) { return v > 0 ? 'up' : (v < 0 ? 'down' : 'muted'); }
+    function showToast(msg) { document.getElementById('toastMsg').textContent = msg; document.getElementById('toastBar').classList.remove('hidden'); }
     function hideToast() { document.getElementById('toastBar').classList.add('hidden'); }
+
+    function buildYoupinSearchUrl(name) {
+      return `https://www.youpin898.com/market/goods-list?listType=10&gameId=730&keyWords=${encodeURIComponent(name)}`;
+    }
+    function buildCsqaqUrl(item) {
+      if (item.csqaqId && String(item.id || '').startsWith('csqaq_')) {
+        return `https://csqaq.com/goods/${encodeURIComponent(item.csqaqId)}`;
+      }
+      return `https://csqaq.com/goods?search=${encodeURIComponent(item.name)}`;
+    }
 
     function switchView(v) {
       currentView = v;
@@ -840,6 +684,141 @@
       document.getElementById('tabVolatile').classList.toggle('active', m === 'volatile');
       renderTop50();
     }
+
+    // 计算距下一个北京偶数整点（每 2 小时）的实时倒计时
+    function updateCountdown() {
+      const el = document.getElementById('tmCountdown');
+      if (!el) return;
+      const nowMs = Date.now();
+      const bjOffsetMs = 8 * 3600 * 1000;
+      const bjNow = new Date(nowMs + bjOffsetMs);
+      const nextHour = ((Math.floor(bjNow.getUTCHours() / 2) + 1) * 2);
+      const bjNext = new Date(bjNow.getTime());
+      bjNext.setUTCMinutes(0, 0, 0);
+      if (nextHour >= 24) {
+        bjNext.setUTCDate(bjNext.getUTCDate() + 1);
+        bjNext.setUTCHours(0);
+      } else {
+        bjNext.setUTCHours(nextHour);
+      }
+      const diffSec = Math.max(0, Math.floor((bjNext.getTime() - bjNow.getTime()) / 1000));
+      const h = Math.floor(diffSec / 3600);
+      const m = Math.floor((diffSec % 3600) / 60);
+      const s = diffSec % 60;
+      const nextLabel = `${String(bjNext.getUTCHours()).padStart(2, '0')}:00`;
+      el.textContent = `预计 ${nextLabel}（还有 ${h}时${String(m).padStart(2, '0')}分${String(s).padStart(2, '0')}秒）`;
+    }
+
+    function renderTrustCard() {
+      const card = document.getElementById('trustCard');
+      const pill = document.getElementById('trustPill');
+      const summary = document.getElementById('trustSummaryText');
+      const actionBtn = document.getElementById('trustActionBtn');
+      const v = cloudData.verification || {};
+      const isLive = cloudData.mode === 'live' && cloudData.verified;
+      const isErr = v.status === 'fallback_error';
+
+      card.className = `trust-card ${isLive ? 'state-live' : (isErr ? 'state-error' : 'state-demo')}`;
+      if (isLive) {
+        pill.className = 'trust-pill live';
+        pill.textContent = '✅ 已验证真实行情';
+        summary.textContent = v.message || '当前所有价格均来自真实 API 拉取的悠悠有品行情，可点击任意饰品去原站核对。';
+        actionBtn.classList.add('hidden');
+      } else if (isErr) {
+        pill.className = 'trust-pill error';
+        pill.textContent = '❌ 真实接口拉取异常';
+        summary.textContent = v.message || '已配置 API Key，但最近一次拉取失败，请点右侧查看校验详情排查原因。';
+        actionBtn.classList.remove('hidden');
+        actionBtn.textContent = '检查密钥配置';
+      } else {
+        pill.className = 'trust-pill demo';
+        pill.textContent = '⚠️ 当前为模拟演示数据（非真实价格）';
+        summary.textContent = '你尚未在 GitHub 填入免费 API Key，因此当前显示的是模拟行情，仅用于预览功能。填入后此横幅会自动变绿！';
+        actionBtn.classList.remove('hidden');
+        actionBtn.textContent = '2分钟接入真实行情';
+      }
+
+      document.getElementById('tmProvider').textContent = cloudData.providerLabel || '--';
+      document.getElementById('tmStatus').textContent = `${v.httpStatus || '--'} · 扫描 ${cloudData.totalScanned || (cloudData.market || []).length} 件`;
+      document.getElementById('tmUpdated').textContent = cloudData.updatedAt || '--';
+      updateCountdown();
+    }
+
+    function openVerifyModal() {
+      const v = cloudData.verification || {};
+      const isLive = cloudData.mode === 'live' && cloudData.verified;
+      const logs = Array.isArray(cloudData.syncLogs) ? cloudData.syncLogs : [];
+      const samples = (cloudData.market || []).slice(0, 3);
+
+      const sampleRows = samples.map(item => {
+        const st = getStats(item);
+        return `
+          <tr>
+            <td><strong>${esc(item.name)}</strong> <span class="muted">(${esc(item.wear)})</span></td>
+            <td class="text-right tabular" style="font-weight:700;">${fmtMoney(st.latest.youpinSell)}</td>
+            <td class="text-right">
+              <a class="btn btn-sm" href="${buildYoupinSearchUrl(item.name)}" target="_blank" rel="noopener">去悠悠有品核对 ↗</a>
+              <a class="btn btn-sm" href="${buildCsqaqUrl(item)}" target="_blank" rel="noopener">CSQAQ ↗</a>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      const logRows = logs.length > 0 ? logs.map(l => `
+        <tr>
+          <td class="tabular">${esc(l.time)}</td>
+          <td>${esc(l.provider)}</td>
+          <td><span class="src-tag ${l.mode === 'live' ? 'live' : 'demo'}">${esc(l.status)}</span></td>
+          <td class="text-right tabular">${l.scanned || 0} 件</td>
+          <td class="muted">${esc(l.note)}</td>
+        </tr>
+      `).join('') : `<tr><td colspan="5" class="text-center muted">暂无历史运行记录</td></tr>`;
+
+      document.getElementById('verifyModalBody').innerHTML = `
+        <div class="step-card" style="border-color:${isLive ? 'var(--live-border)' : 'var(--warn-border)'};background:${isLive ? 'var(--live-bg)' : 'var(--warn-bg)'};">
+          <div style="font-weight:700;margin-bottom:4px;">
+            ${isLive ? '✅ 数据真实性校验通过：当前为真实悠悠有品行情' : '⚠️ 当前未接入真实 API：页面展示的是模拟演示数据'}
+          </div>
+          <div style="font-size:12px;color:var(--muted);">${esc(v.message || '')}</div>
+          <div style="font-size:12px;margin-top:8px;">
+            <strong>调用接口：</strong><code>${esc(v.apiEndpoint || '未调用')}</code>
+            <span style="margin:0 8px;opacity:.4;">|</span>
+            <strong>自动频率：</strong>每 ${cloudData.updateIntervalHours || 2} 小时更新一次
+          </div>
+        </div>
+
+        <div style="margin:14px 0 8px;font-weight:600;font-size:13px;">1. 抽样去原站核对价格（亲自验证真假）</div>
+        <div class="table-wrap" style="border:1px solid var(--border);border-radius:10px;margin-bottom:16px;">
+          <table>
+            <thead>
+              <tr><th>抽样饰品</th><th class="text-right">本页显示底价</th><th class="text-right">一键去官网核对</th></tr>
+            </thead>
+            <tbody>${sampleRows}</tbody>
+          </table>
+        </div>
+
+        <div style="margin:14px 0 8px;font-weight:600;font-size:13px;">2. 最近云端每 2 小时自动同步记录（最多保留 12 条）</div>
+        <div class="table-wrap" style="border:1px solid var(--border);border-radius:10px;margin-bottom:14px;">
+          <table>
+            <thead>
+              <tr><th>同步时间</th><th>数据源</th><th>状态</th><th class="text-right">扫描件数</th><th>说明</th></tr>
+            </thead>
+            <tbody>${logRows}</tbody>
+          </table>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+          <a class="link" style="font-size:12px;" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/blob/main/data/latest.json" target="_blank" rel="noopener">查看原始云端 JSON 数据文件 ↗</a>
+          <div class="actions">
+            <button class="btn btn-sm" onclick="reloadCloudData(true);closeVerifyModal();">重新拉取校验</button>
+            <button class="btn btn-sm btn-primary" onclick="closeVerifyModal();openGuideModal();">配置真实 API Key</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('verifyModal').classList.remove('hidden');
+    }
+
+    function closeVerifyModal() { document.getElementById('verifyModal').classList.add('hidden'); }
 
     function buildSparkline(history, pct) {
       const slice = (history || []).slice(-7);
@@ -922,6 +901,8 @@
         const rank = i + 1;
         const sgn = st.pct > 0 ? '+' : '';
         const watched = Boolean(watchMap && watchMap[item.id]);
+        const src = st.latest.source || '演示';
+        const isRealRow = src !== '演示';
         return `
           <tr>
             <td class="text-center"><span class="rank-num ${rank <= 3 ? 'rank-top' : ''}">${rank}</span></td>
@@ -930,7 +911,10 @@
                 <span class="rarity-dot r-${item.rarity || 'red'}"></span>
                 <div>
                   <div style="font-weight:600;">${esc(item.name)}</div>
-                  <div class="item-wear">${esc(item.wear)}</div>
+                  <div class="item-wear">
+                    <span>${esc(item.wear)}</span>
+                    <span class="src-tag ${isRealRow ? 'live' : 'demo'}">${isRealRow ? esc(src) + ' 实价' : '演示'}</span>
+                  </div>
                 </div>
               </div>
             </td>
@@ -966,10 +950,7 @@
         totalVal += st.latest.youpinSell;
         totalPrev += st.prev.youpinSell;
         if (st.delta > 0) upCnt++; else if (st.delta < 0) downCnt++;
-        if (meta.cost > 0) {
-          hasCost = true;
-          totalPnl += (st.latest.youpinSell - meta.cost);
-        }
+        if (meta.cost > 0) { hasCost = true; totalPnl += (st.latest.youpinSell - meta.cost); }
         const hitBuy = meta.buyAlert > 0 && st.latest.youpinSell <= meta.buyAlert;
         const hitSell = meta.sellAlert > 0 && st.latest.youpinSell >= meta.sellAlert;
         if (hitBuy) alerts.push(`${item.name}(抄底)`);
@@ -1038,13 +1019,8 @@
 
     function toggleWatch(id) {
       if (!watchMap) watchMap = {};
-      if (watchMap[id]) {
-        delete watchMap[id];
-        showToast('已从自选移除');
-      } else {
-        watchMap[id] = { cost: 0, buyAlert: 0, sellAlert: 0 };
-        showToast('已加入我的自选监控！');
-      }
+      if (watchMap[id]) { delete watchMap[id]; showToast('已从自选移除'); }
+      else { watchMap[id] = { cost: 0, buyAlert: 0, sellAlert: 0 }; showToast('已加入我的自选监控！'); }
       saveWatchMap();
       renderAll();
     }
@@ -1060,7 +1036,6 @@
       document.getElementById('ewSell').value = meta.sellAlert || '';
       document.getElementById('editWatchModal').classList.remove('hidden');
     }
-
     function closeEditWatchModal() { document.getElementById('editWatchModal').classList.add('hidden'); }
 
     function saveWatchMeta(e) {
@@ -1078,7 +1053,6 @@
       showToast('已保存成本价与预警线设置');
     }
 
-    // 单品详情 SVG 走势图
     function buildDetailChart(history) {
       const data = (history || []).slice(-30);
       if (data.length === 0) return '<div class="muted text-center" style="padding:24px;">暂无历史数据</div>';
@@ -1133,8 +1107,9 @@
       if (!item) return;
       const st = getStats(item);
       const sgn = st.delta > 0 ? '+' : '';
+      const src = st.latest.source || '演示';
       document.getElementById('dmTitle').textContent = `${item.name} (${item.wear})`;
-      document.getElementById('dmSub').textContent = `${item.hashName || ''} · 品类：${item.category}`;
+      document.getElementById('dmSub').textContent = `${item.hashName || ''} · 数据来源：${src === '演示' ? '模拟演示数据' : src + ' 真实行情'}`;
 
       const steamRatio = st.latest.steamSell > 0 ? ((st.latest.youpinSell / (st.latest.steamSell * 0.87)) * 100).toFixed(1) + '%' : '--';
       document.getElementById('dmBody').innerHTML = `
@@ -1161,6 +1136,10 @@
           </div>
         </div>
         ${buildDetailChart(item.history)}
+        <div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
+          <a class="btn btn-sm" href="${buildYoupinSearchUrl(item.name)}" target="_blank" rel="noopener">去悠悠有品官网核对实价 ↗</a>
+          <a class="btn btn-sm" href="${buildCsqaqUrl(item)}" target="_blank" rel="noopener">去 CSQAQ 查看行情 ↗</a>
+        </div>
       `;
       document.getElementById('detailModal').classList.remove('hidden');
     }
@@ -1172,9 +1151,9 @@
     function exportCurrentCSV() {
       const ranked = getFilteredTop50();
       const mapTitle = { gainers: '涨幅Top50', losers: '跌幅Top50', volatile: '振幅Top50' };
-      const headers = ['排名', '饰品名称', '磨损', '品类', '昨日参考价(¥)', '悠悠今日底价(¥)', '日涨跌幅(%)', '日涨跌额(¥)', '在售数量'];
+      const headers = ['排名', '饰品名称', '磨损', '数据来源', '品类', '昨日参考价(¥)', '悠悠今日底价(¥)', '日涨跌幅(%)', '日涨跌额(¥)', '在售数量'];
       const rows = ranked.map(({ item, st }, idx) => [
-        idx + 1, `"${item.name}"`, `"${item.wear}"`, `"${item.category}"`,
+        idx + 1, `"${item.name}"`, `"${item.wear}"`, `"${st.latest.source || '演示'}"`, `"${item.category}"`,
         st.prev.youpinSell, st.latest.youpinSell, st.pct.toFixed(2), st.delta, item.sellNum || 0
       ].join(','));
       const blob = new Blob(['\uFEFF' + [headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
@@ -1188,17 +1167,14 @@
 
     function renderAll() {
       document.getElementById('updatedAtText').textContent = cloudData.updatedAt || '--';
-      document.getElementById('scannedText').textContent = `${cloudData.totalScanned || (cloudData.market || []).length} 件`;
-      const isLive = cloudData.mode === 'live';
-      document.getElementById('modeDot').className = `badge-dot ${isLive ? 'live' : ''}`;
-      document.getElementById('modeLabel').textContent = cloudData.providerLabel || (isLive ? '实时行情' : '演示模式');
-      document.getElementById('demoNotice').classList.toggle('hidden', isLive);
+      renderTrustCard();
       renderTop50();
       renderWatchlist();
     }
 
-    async function reloadCloudData() {
+    async function reloadCloudData(showNotice = false) {
       try {
+        const t0 = performance.now();
         const resp = await fetch(`./data/latest.json?t=${Date.now()}`, { cache: 'no-store' });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         cloudData = await resp.json();
@@ -1208,13 +1184,18 @@
           saveWatchMap();
         }
         renderAll();
+        if (showNotice) {
+          const ms = Math.round(performance.now() - t0);
+          showToast(`已拉取云端最新快照（耗时 ${ms}ms）· 当前状态：${cloudData.verified ? '✅ 真实悠悠有品行情' : '⚠️ 模拟演示数据'}`);
+        }
       } catch (err) {
         document.getElementById('top50Body').innerHTML = `<tr><td colspan="9" class="text-center muted" style="padding:36px;">加载数据失败：${esc(err.message)}</td></tr>`;
       }
     }
 
     applyPrefs();
-    reloadCloudData();
+    reloadCloudData(false);
+    setInterval(updateCountdown, 1000);
   </script>
 </body>
 </html>

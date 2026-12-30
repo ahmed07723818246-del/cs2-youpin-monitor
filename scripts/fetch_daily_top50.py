@@ -511,31 +511,90 @@ def main() -> None:
     existing = load_existing_data()
     existing_market = existing.get("market") or []
     existing_by_id = {m["id"]: m for m in existing_market if isinstance(m, dict) and m.get("id")}
+    prev_logs = existing.get("syncLogs") if isinstance(existing.get("syncLogs"), list) else []
 
     csqaq_token = os.getenv("CSQAQ_API_TOKEN", "").strip()
     steamdt_key = os.getenv("STEAMDT_API_KEY", "").strip()
 
+    now_dt = now_bj()
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S (北京时间)")
+    now_ts_ms = int(now_dt.timestamp() * 1000)
+
     mode = "demo"
-    provider_label = "演示数据（等待配置免费 API Key）"
+    provider = "Demo"
+    provider_label = "模拟演示数据（未接入真实 API）"
     total_scanned = 0
     market: list[dict[str, Any]] = []
+    verification: dict[str, Any] = {
+        "verified": False,
+        "status": "demo_unconfigured",
+        "apiEndpoint": "未调用（未检测到 CSQAQ_API_TOKEN 或 STEAMDT_API_KEY）",
+        "httpStatus": "未调用",
+        "message": "当前仓库尚未配置真实行情 API Key，页面展示的是内置 130 件热门饰品的仿真行情，仅供体验功能。配置免费 CSQAQ ApiToken 后即可自动切换为悠悠有品真实价格。",
+    }
 
     if csqaq_token:
         print("[MODE] 检测到 CSQAQ_API_TOKEN，开始拉取全网悠悠有品真实行情...")
-        market, total_scanned = fetch_csqaq_real(csqaq_token, existing_by_id)
-        mode = "live"
-        provider_label = "CSQAQ 实时行情（悠悠有品）"
+        try:
+            market, total_scanned = fetch_csqaq_real(csqaq_token, existing_by_id)
+            mode = "live"
+            provider = "CSQAQ"
+            provider_label = "CSQAQ 实时行情（悠悠有品实价）"
+            verification = {
+                "verified": True,
+                "status": "verified_live",
+                "apiEndpoint": "https://api.csqaq.com/api/v1/goods/get_all_goods_info",
+                "httpStatus": "200 OK",
+                "message": f"本次已成功通过 CSQAQ 官方开放接口拉取悠悠有品全网真实行情，共扫描 {total_scanned} 件高流动性饰品并实时计算涨跌幅 Top 50。",
+            }
+        except Exception as exc:
+            print(f"[ERROR] CSQAQ 拉取失败: {exc}")
+            market = existing_market if len(existing_market) >= 50 else build_seed_catalog()
+            total_scanned = len(market)
+            mode = "demo"
+            provider = "CSQAQ (拉取异常)"
+            provider_label = "接口拉取失败（保留上次数据）"
+            verification = {
+                "verified": False,
+                "status": "fallback_error",
+                "apiEndpoint": "https://api.csqaq.com/api/v1/goods/get_all_goods_info",
+                "httpStatus": "ERROR",
+                "message": f"检测到 CSQAQ_API_TOKEN，但本次拉取失败：{exc}。请检查 Token 是否正确或额度是否有效。",
+            }
     elif steamdt_key:
         print("[MODE] 检测到 STEAMDT_API_KEY，开始批量拉取悠悠有品真实行情...")
-        market, total_scanned = fetch_steamdt_real(steamdt_key, existing_market)
-        mode = "live"
-        provider_label = "SteamDT 实时行情（悠悠有品）"
+        try:
+            market, total_scanned = fetch_steamdt_real(steamdt_key, existing_market)
+            mode = "live"
+            provider = "SteamDT"
+            provider_label = "SteamDT 实时行情（悠悠有品实价）"
+            verification = {
+                "verified": True,
+                "status": "verified_live",
+                "apiEndpoint": "https://open.steamdt.com/open/cs2/v1/price/batch",
+                "httpStatus": "200 OK",
+                "message": f"本次已成功通过 SteamDT 官方开放接口批量拉取 {total_scanned} 件饰品的悠悠有品真实底价。",
+            }
+        except Exception as exc:
+            print(f"[ERROR] SteamDT 拉取失败: {exc}")
+            market = existing_market if len(existing_market) >= 50 else build_seed_catalog()
+            total_scanned = len(market)
+            mode = "demo"
+            provider = "SteamDT (拉取异常)"
+            provider_label = "接口拉取失败（保留上次数据）"
+            verification = {
+                "verified": False,
+                "status": "fallback_error",
+                "apiEndpoint": "https://open.steamdt.com/open/cs2/v1/price/batch",
+                "httpStatus": "ERROR",
+                "message": f"检测到 STEAMDT_API_KEY，但本次拉取失败：{exc}。请检查 Key 是否有效。",
+            }
     else:
         print("[MODE] 未检测到 API Key，生成 130 件热门 CS2 饰品演示行情快照...")
         market = build_seed_catalog()
         total_scanned = len(market)
 
-    # 计算涨幅 Top 50 和跌幅 Top 50 摘要（同时保留完整 market 池供前端筛选和走势图使用）
+    # 计算涨幅 Top 50 和跌幅 Top 50 摘要
     ranked_rows = []
     for m in market:
         latest, prev, delta, pct = compute_item_metrics(m)
@@ -544,20 +603,46 @@ def main() -> None:
     top50_gainers_ids = [r[2] for r in sorted(ranked_rows, key=lambda x: x[0], reverse=True)[:50]]
     top50_losers_ids = [r[2] for r in sorted(ranked_rows, key=lambda x: x[0])[:50]]
 
+    # 计算下次 2 小时整点更新时间（北京时间偶数整点）
+    next_hour = ((now_dt.hour // 2) + 1) * 2
+    if next_hour >= 24:
+        next_dt = (now_dt + datetime.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        next_dt = now_dt.replace(hour=next_hour, minute=0, second=0, microsecond=0)
+
+    log_entry = {
+        "time": now_str,
+        "mode": mode,
+        "provider": provider,
+        "status": verification["httpStatus"],
+        "scanned": total_scanned,
+        "note": "真实悠悠有品行情同步成功" if mode == "live" else ("API 报错回退" if verification["status"] == "fallback_error" else "演示模式快照"),
+    }
+    sync_logs = ([log_entry] + prev_logs)[:12]
+
     output = {
         "mode": mode,
+        "verified": bool(verification["verified"]),
+        "provider": provider,
         "providerLabel": provider_label,
-        "updatedAt": now_bj().strftime("%Y-%m-%d %H:%M:%S (北京时间)"),
+        "updateIntervalHours": 2,
+        "updatedAt": now_str,
+        "updatedTimestampMs": now_ts_ms,
+        "nextUpdateAt": next_dt.strftime("%Y-%m-%d %H:%M (北京时间)"),
+        "nextUpdateTimestampMs": int(next_dt.timestamp() * 1000),
         "date": today_str(),
         "totalScanned": total_scanned,
+        "verification": verification,
+        "syncLogs": sync_logs,
         "top50GainersIds": top50_gainers_ids,
         "top50LosersIds": top50_losers_ids,
         "market": market,
     }
 
     LATEST_FILE.write_text(json.dumps(output, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    print(f"[DONE] 已写入 {LATEST_FILE} | 模式={mode} | 扫描总数={total_scanned} | 收录={len(market)} 件")
+    print(f"[DONE] 已写入 {LATEST_FILE} | 模式={mode} | 真实校验={verification['verified']} | 扫描总数={total_scanned}")
 
 
 if __name__ == "__main__":
     main()
+
