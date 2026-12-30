@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+"""
+悠悠有品 CS2 饰品每日价格监测 & 每日涨幅/跌幅 Top 50 云端抓取脚本
+
+支持三种运行模式（自动检测环境变量）：
+1. CSQAQ 模式（推荐，填入 GitHub Secret: CSQAQ_API_TOKEN）
+   - 自动调用 /api/v1/sys/bind_local_ip 绑定当前云端运行 IP
+   - 拉取全市场悠悠有品饰品行情，过滤低流动性噪音后提取：
+     * 每日涨幅最多前 50 件 (top50_gainers)
+     * 每日跌幅最多前 50 件 (top50_losers)
+     * 每日振幅最大前 50 件 (top50_volatile)
+2. SteamDT 模式（填入 GitHub Secret: STEAMDT_API_KEY）
+   - 按内置热门 CS2 饰品目录批量拉取悠悠有品、BUFF、Steam 实时底价，
+     对比历史快照计算日涨跌幅并排序输出 Top 50。
+3. 演示模式（未配置密钥时自动运行）
+   - 基于 130 件真实热门 CS2 饰品目录生成/推进每日仿真行情，确保网页立即可预览，
+     一旦你在 GitHub Secrets 填入免费密钥即可无缝切换为真实行情。
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import math
+import os
+import random
+from pathlib import Path
+from typing import Any
+import urllib.request
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+def http_post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: int = 30) -> tuple[int, str]:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.status, resp.read().decode("utf-8")
+DATA_DIR = ROOT_DIR / "data"
+LATEST_FILE = DATA_DIR / "latest.json"
+
+MIN_PRICE = float(os.getenv("MIN_PRICE", "5"))
+MIN_SELL_NUM = int(os.getenv("MIN_SELL_NUM", "10"))
+MAX_HISTORY_DAYS = 30
+
+# 北京时间 UTC+8
+BJ_TZ = datetime.timezone(datetime.timedelta(hours=8))
+
+
+def now_bj() -> datetime.datetime:
+    return datetime.datetime.now(BJ_TZ)
+
+
+def today_str() -> str:
+    return now_bj().strftime("%Y-%m-%d")
+
+
+def round2(val: Any) -> float:
+    try:
+        return round(float(val), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def infer_category(name: str, raw_type: str = "") -> str:
+    text = f"{name} {raw_type}"
+    if any(k in text for k in ["刀", "匕首", "刺刀", "弯刀", "Knife", "Bayonet", "Karambit", "Daggers"]):
+        return "刀具"
+    if any(k in text for k in ["手套", "裹手", "Gloves", "Wraps"]):
+        return "手套"
+    if any(k in text for k in ["AWP", "SSG", "G3SG1", "SCAR", "狙击"]):
+        return "狙击枪"
+    if any(k in text for k in ["AK-47", "M4A1", "M4A4", "AUG", "SG 553", "FAMAS", "Galil", "步枪"]):
+        return "步枪"
+    if any(k in text for k in ["沙鹰", "沙漠之鹰", "USP", "格洛克", "Glock", "P250", "Five-SeveN", "Tec-9", "CZ75", "手枪"]):
+        return "手枪"
+    return "印花/箱子"
+
+
+def infer_rarity(category: str, price: float) -> str:
+    if category in ("刀具", "手套"):
+        return "gold"
+    if price >= 500:
+        return "red"
+    if price >= 100:
+        return "pink"
+    if price >= 25:
+        return "purple"
+    return "blue"
+
+
+def load_existing_data() -> dict[str, Any]:
+    if LATEST_FILE.exists():
+        try:
+            return json.loads(LATEST_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def build_seed_catalog() -> list[dict[str, Any]]:
+    """内置 130 件 CS2 热门饰品池（用于演示模式和 SteamDT 批量监控）。"""
+    knives = [
+        ("蝴蝶刀 | 渐变之色", "★ Butterfly Knife | Fade", 23180),
+        ("蝴蝶刀 | 多普勒 (P2)", "★ Butterfly Knife | Doppler", 24800),
+        ("蝴蝶刀 | 虎牙", "★ Butterfly Knife | Tiger Tooth", 13200),
+        ("蝴蝶刀 | 澄澈之水", "★ Butterfly Knife | Bright Water", 7450),
+        ("蝴蝶刀 | 自动化", "★ Butterfly Knife | Autotronic", 9800),
+        ("蝴蝶刀 | 传说", "★ Butterfly Knife | Lore", 11200),
+        ("蝴蝶刀 | 伽玛多普勒", "★ Butterfly Knife | Gamma Doppler", 22400),
+        ("爪子刀 | 多普勒 (P2)", "★ Karambit | Doppler", 14680),
+        ("爪子刀 | 渐变大理石", "★ Karambit | Marble Fade", 11600),
+        ("爪子刀 | 虎牙", "★ Karambit | Tiger Tooth", 8750),
+        ("爪子刀 | 致命紫罗兰", "★ Karambit | Ultraviolet", 5120),
+        ("爪子刀 | 表面淬火", "★ Karambit | Case Hardened", 7890),
+        ("M9 刺刀 | 伽玛多普勒", "★ M9 Bayonet | Gamma Doppler", 13900),
+        ("M9 刺刀 | 渐变之色", "★ M9 Bayonet | Fade", 12400),
+        ("M9 刺刀 | 传说", "★ M9 Bayonet | Lore", 7650),
+        ("M9 刺刀 | 自动化", "★ M9 Bayonet | Autotronic", 7380),
+        ("M9 刺刀 | 红网", "★ M9 Bayonet | Crimson Web", 6120),
+        ("骷髅匕首 | 渐变之色", "★ Skeleton Knife | Fade", 9650),
+        ("骷髅匕首 | 屠夫", "★ Skeleton Knife | Slaughter", 6420),
+        ("骷髅匕首 | 表面淬火", "★ Skeleton Knife | Case Hardened", 4380),
+        ("锯齿爪刀 | 多普勒", "★ Talon Knife | Doppler", 8150),
+        ("锯齿爪刀 | 虎牙", "★ Talon Knife | Tiger Tooth", 5420),
+        ("刺刀 | 多普勒", "★ Bayonet | Doppler", 5280),
+        ("刺刀 | 虎牙", "★ Bayonet | Tiger Tooth", 4150),
+        ("折叠刀 | 多普勒", "★ Flip Knife | Doppler", 3860),
+        ("廓尔喀弯刀 | 渐变之色", "★ Kukri Knife | Fade", 5180),
+        ("廓尔喀弯刀 | 屠夫", "★ Kukri Knife | Slaughter", 3420),
+        ("流浪者匕首 | 渐变之色", "★ Nomad Knife | Fade", 6280),
+    ]
+    gloves = [
+        ("运动手套 | 潘多拉之盒", "★ Sport Gloves | Pandora's Box", 36800),
+        ("运动手套 | 树篱迷宫", "★ Sport Gloves | Hedge Maze", 31200),
+        ("运动手套 | 迈阿密风云", "★ Sport Gloves | Vice", 8840),
+        ("运动手套 | 超导体", "★ Sport Gloves | Superconductor", 19400),
+        ("运动手套 | 弹弓", "★ Sport Gloves | Slingshot", 5460),
+        ("运动手套 | 双栖", "★ Sport Gloves | Amphibious", 4850),
+        ("运动手套 | 欧米伽", "★ Sport Gloves | Omega", 3280),
+        ("运动手套 | 猩红头巾", "★ Sport Gloves | Scarlet Shamagh", 2380),
+        ("专业手套 | 渐变之色", "★ Specialist Gloves | Fade", 3450),
+        ("专业手套 | 翠绿之网", "★ Specialist Gloves | Emerald Web", 4920),
+        ("专业手套 | 老虎精英", "★ Specialist Gloves | Tiger Strike", 2840),
+        ("专业手套 | 渐变大理石", "★ Specialist Gloves | Marble Fade", 2420),
+        ("驾驶手套 | 王蛇", "★ Driver Gloves | King Snake", 2960),
+        ("驾驶手套 | 雪豹", "★ Driver Gloves | Snow Leopard", 3840),
+        ("驾驶手套 | 绯红之网", "★ Driver Gloves | Crimson Weave", 2120),
+        ("摩托手套 | 终点线", "★ Moto Gloves | Finish Line", 1420),
+        ("摩托手套 | 薄荷", "★ Moto Gloves | Spearmint", 12800),
+        ("裹手 | 钴蓝骷髅", "★ Hand Wraps | Cobalt Skulls", 3180),
+        ("裹手 | 屠夫", "★ Hand Wraps | Slaughter", 1860),
+        ("狂牙手套 | 翡翠", "★ Broken Fang Gloves | Jade", 920),
+    ]
+    rifles = [
+        ("AK-47 | 野荷", "AK-47 | Wild Lotus", 58600),
+        ("AK-47 | 黄金藤蔓", "AK-47 | Gold Arabesque", 17900),
+        ("AK-47 | 火蛇", "AK-47 | Fire Serpent", 6420),
+        ("AK-47 | X 射线", "AK-47 | X-Ray", 7850),
+        ("AK-47 | 水栽竹", "AK-47 | Hydroponic", 8920),
+        ("AK-47 | 血腥运动", "AK-47 | Bloodsport", 960),
+        ("AK-47 | 皇后", "AK-47 | The Empress", 328),
+        ("AK-47 | 二西莫夫", "AK-47 | Asiimov", 241.5),
+        ("AK-47 | 火神", "AK-47 | Vulcan", 1860),
+        ("AK-47 | 红线", "AK-47 | Redline", 158),
+        ("AK-47 | 燃料喷射器", "AK-47 | Fuel Injector", 1280),
+        ("AK-47 | 霓虹骑士", "AK-47 | Neon Rider", 415),
+        ("AK-47 | 传承", "AK-47 | Inheritance", 685),
+        ("AK-47 | 黄金年代", "AK-47 | Leet Museo", 218),
+        ("AK-47 | 氮化处理", "AK-47 | Jet Set", 2680),
+        ("AK-47 | 荒野反叛", "AK-47 | Wasteland Rebel", 245),
+        ("AK-47 | 墨岩", "AK-47 | Slate", 26.8),
+        ("AK-47 | 幻影破坏者", "AK-47 | Phantom Disruptor", 49.5),
+        ("M4A1 消音型 | 欢迎来到丛林", "M4A1-S | Welcome to the Jungle", 11400),
+        ("M4A1 消音型 | 骑士", "M4A1-S | Knight", 21600),
+        ("M4A1 消音型 | 蓝磷", "M4A1-S | Blue Phosphor", 5620),
+        ("M4A1 消音型 | 紧迫危险", "M4A1-S | Imminent Danger", 4890),
+        ("M4A1 消音型 | 印花集", "M4A1-S | Printstream", 1648),
+        ("M4A1 消音型 | 炽热之炎", "M4A1-S | Hot Rod", 7820),
+        ("M4A1 消音型 | 机械工业", "M4A1-S | Mecha Industries", 248),
+        ("M4A1 消音型 | 暴怒野兽", "M4A1-S | Hyper Beast", 295),
+        ("M4A1 消音型 | 二号玩家", "M4A1-S | Player Two", 216),
+        ("M4A1 消音型 | 蒸汽波", "M4A1-S | Vaporwave", 462),
+        ("M4A1 消音型 | 渐层", "M4A1-S | Fade", 3480),
+        ("M4A4 | 咆哮", "M4A4 | Howl", 32500),
+        ("M4A4 | 荷鲁斯之眼", "M4A4 | Eye of Horus", 2840),
+        ("M4A4 | 皇帝", "M4A4 | The Emperor", 165),
+        ("M4A4 | 黑色魅影", "M4A4 | Neo-Noir", 68.5),
+        ("M4A4 | 合纵", "M4A4 | The Coalition", 298),
+        ("M4A4 | 死寂空间", "M4A4 | Desolate Space", 74.2),
+        ("M4A4 | 龙王", "M4A4 | 龍王 (Dragon King)", 92.5),
+        ("AUG | 秋叶原之选", "AUG | Akihabara Accept", 14200),
+        ("SG 553 | 意式拉力", "SG 553 | Integrale", 368),
+    ]
+    snipers = [
+        ("AWP | 巨龙传说", "AWP | Dragon Lore", 48500),
+        ("AWP | 永恒之枪", "AWP | Gungnir", 62800),
+        ("AWP | 王子", "AWP | The Prince", 24600),
+        ("AWP | 美杜莎", "AWP | Medusa", 17800),
+        ("AWP | 沙漠九头蛇", "AWP | Desert Hydra", 13200),
+        ("AWP | 渐变之色", "AWP | Fade", 6980),
+        ("AWP | 雷击", "AWP | Lightning Strike", 4180),
+        ("AWP | 鬼退治", "AWP | Oni Taiji", 2680),
+        ("AWP | 冲出重围", "AWP | Containment Breach", 745),
+        ("AWP | 野火", "AWP | Wildfire", 468),
+        ("AWP | 二西莫夫", "AWP | Asiimov", 812.5),
+        ("AWP | 红线", "AWP | Redline", 278),
+        ("AWP | 黑色魅影", "AWP | Neo-Noir", 182),
+        ("AWP | 树蝰", "AWP | Atheris", 28.4),
+        ("AWP | 镀铬大炮", "AWP | Chrome Cannon", 238),
+        ("AWP | 印花集", "AWP | Printstream", 562),
+        ("SSG 08 | 血槽", "SSG 08 | Blood in the Water", 392),
+        ("SSG 08 | 巨龙之火", "SSG 08 | Dragonfire", 112),
+    ]
+    pistols = [
+        ("沙漠之鹰 | 炽烈之炎", "Desert Eagle | Blaze", 4890),
+        ("沙漠之鹰 | 翡翠巨蟒", "Desert Eagle | Emerald Jörmungandr", 2480),
+        ("沙漠之鹰 | 印花集", "Desert Eagle | Printstream", 318),
+        ("沙漠之鹰 | 红色代号", "Desert Eagle | Code Red", 186),
+        ("沙漠之鹰 | 海洋驱动", "Desert Eagle | Ocean Drive", 142),
+        ("沙漠之鹰 | 机械工业", "Desert Eagle | Mecha Industries", 48.6),
+        ("USP 消音版 | 印花集", "USP-S | Printstream", 368),
+        ("USP 消音版 | 枪响人亡", "USP-S | Kill Confirmed", 412),
+        ("USP 消音版 | 倒吊人", "USP-S | The Traitor", 118),
+        ("USP 消音版 | 黑色魅影", "USP-S | Neo-Noir", 145),
+        ("USP 消音版 | 猎户", "USP-S | Orion", 365),
+        ("USP 消音版 | 白色盲点", "USP-S | Whiteout", 228),
+        ("格洛克 18 型 | 渐变之色", "Glock-18 | Fade", 11850),
+        ("格洛克 18 型 | 伽玛多普勒", "Glock-18 | Gamma Doppler", 385),
+        ("格洛克 18 型 | 子弹皇后", "Glock-18 | Bullet Queen", 82.5),
+        ("格洛克 18 型 | 黑色魅影", "Glock-18 | Neo-Noir", 94.0),
+        ("格洛克 18 型 | 水灵", "Glock-18 | Water Elemental", 46.2),
+        ("P250 | 核子威胁", "P250 | Nuclear Threat", 540),
+    ]
+    cases = [
+        ("反恐精英武器箱", "CS:GO Weapon Case", 785),
+        ("英勇武器箱", "Operation Bravo Case", 368),
+        ("九头蛇大行动武器箱", "Operation Hydra Case", 162),
+        ("突围大行动武器箱", "Operation Breakout Weapon Case", 58.5),
+        ("激流大行动武器箱", "Operation Riptide Case", 49.2),
+        ("狂牙大行动武器箱", "Operation Broken Fang Case", 42.8),
+        ("梦魇武器箱", "Dreams & Nightmares Case", 13.6),
+        ("千瓦武器箱", "Kilowatt Case", 6.4),
+    ]
+
+    wears_by_cat = {
+        "刀具": ["崭新出厂", "略有磨损", "久经沙场"],
+        "手套": ["久经沙场", "略有磨损", "破损不堪"],
+        "步枪": ["久经沙场", "略有磨损", "崭新出厂"],
+        "狙击枪": ["久经沙场", "略有磨损", "崭新出厂"],
+        "手枪": ["崭新出厂", "略有磨损", "久经沙场"],
+        "印花/箱子": ["无涂装"],
+    }
+    wear_en = {
+        "崭新出厂": " (Factory New)",
+        "略有磨损": " (Minimal Wear)",
+        "久经沙场": " (Field-Tested)",
+        "破损不堪": " (Well-Worn)",
+        "无涂装": "",
+    }
+
+    groups = [
+        (knives, "刀具", "gold"),
+        (gloves, "手套", "gold"),
+        (rifles, "步枪", "red"),
+        (snipers, "狙击枪", "red"),
+        (pistols, "手枪", "pink"),
+        (cases, "印花/箱子", "purple"),
+    ]
+
+    today = now_bj().date()
+    catalog: list[dict[str, Any]] = []
+    idx = 0
+    for items, cat, rarity in groups:
+        for name, base_hash, base_price in items:
+            idx += 1
+            wears = wears_by_cat[cat]
+            wear = wears[idx % len(wears)]
+            hash_name = base_hash + wear_en[wear]
+
+            rng = random.Random(f"seed-{today.isoformat()}-{idx}")
+            is_up = (idx % 2 == 0)
+            mag = (0.075 + rng.random() * 0.165) if (idx % 9 == 0) else (0.008 + rng.random() * 0.068)
+            daily_ratio = mag if is_up else -mag * 0.85
+
+            today_sell = round2(base_price * (1 + (rng.random() - 0.5) * 0.03))
+            prev_sell = round2(today_sell / (1 + daily_ratio))
+
+            history = []
+            cur = prev_sell * (1 - daily_ratio * 0.7)
+            for d in range(13, -1, -1):
+                ds = (today - datetime.timedelta(days=d)).isoformat()
+                if d == 0:
+                    p = today_sell
+                elif d == 1:
+                    p = prev_sell
+                else:
+                    jitter = math.sin(idx * 2.3 + d * 1.4) * 0.024
+                    cur = max(1.0, cur * (1 + jitter + daily_ratio * 0.1))
+                    p = round2(cur)
+                history.append({
+                    "date": ds,
+                    "youpinSell": p,
+                    "youpinBuy": round2(p * 0.945),
+                    "buffSell": round2(p * (0.988 + (idx % 5) * 0.006)),
+                    "steamSell": round2(p * 1.31),
+                    "source": "演示",
+                })
+
+            catalog.append({
+                "id": f"mkt_{idx}",
+                "name": name,
+                "wear": wear,
+                "hashName": hash_name,
+                "csqaqId": str(1000 + idx),
+                "category": cat,
+                "rarity": rarity,
+                "sellNum": max(15, int((50000 / (base_price + 150)) * (0.65 + rng.random() * 0.7))),
+                "dailyLease": 0 if cat == "印花/箱子" else round2(today_sell * 0.00125),
+                "history": history,
+            })
+    return catalog
+
+
+def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """从 CSQAQ 开放 API 拉取全网悠悠有品真实行情并自动绑定云端 IP。"""
+    headers = {"ApiToken": api_token, "Content-Type": "application/json"}
+
+    # 1. 自动绑定当前云端运行 IP 到白名单
+    try:
+        bind_status, bind_text = http_post_json(
+            "https://api.csqaq.com/api/v1/sys/bind_local_ip",
+            headers=headers,
+            payload={},
+            timeout=15,
+        )
+        print(f"[CSQAQ] 绑定白名单 IP 状态: {bind_status} -> {bind_text[:160]}")
+    except Exception as exc:
+        print(f"[CSQAQ] 自动绑定 IP 提示（继续尝试拉取）: {exc}")
+
+    # 2. 拉取全量饰品价格数据
+    _, raw_text = http_post_json(
+        "https://api.csqaq.com/api/v1/goods/get_all_goods_info",
+        headers=headers,
+        payload={},
+        timeout=45,
+    )
+    payload = json.loads(raw_text)
+    raw_list = payload.get("data")
+    if isinstance(raw_list, dict):
+        raw_list = raw_list.get("data") or raw_list.get("list") or []
+    if not isinstance(raw_list, list) or not raw_list:
+        raise RuntimeError(f"CSQAQ 未返回有效饰品列表: {str(payload)[:200]}")
+
+    t_str = today_str()
+    y_str = (now_bj().date() - datetime.timedelta(days=1)).isoformat()
+    records: list[dict[str, Any]] = []
+
+    for g in raw_list:
+        sell = round2(g.get("yyyp_sell_price") or g.get("sell_price") or 0)
+        sell_num = int(g.get("yyyp_sell_num") or g.get("sell_num") or 0)
+        if sell < MIN_PRICE or sell_num < MIN_SELL_NUM:
+            continue
+
+        gid = str(g.get("id") or "")
+        item_id = f"csqaq_{gid}"
+        name = str(g.get("name") or "").strip()
+        if not name:
+            continue
+
+        wear = str(g.get("exterior_localized_name") or "").strip()
+        if not wear and "(" in name and ")" in name:
+            wear = name.split("(")[-1].rstrip(")").strip()
+        hash_name = str(g.get("market_hash_name") or "")
+        cat = infer_category(name, str(g.get("type_localized_name") or ""))
+        rarity = infer_rarity(cat, sell)
+
+        rate = g.get("yyyp_sell_price_rate_1")
+        if rate is None:
+            rate = g.get("sell_price_rate_1") or 0
+        rate = float(rate)
+
+        prev_sell = round2(sell / (1 + rate / 100.0)) if (1 + rate / 100.0) > 0.05 else sell
+        buy = round2(g.get("yyyp_buy_price") or sell * 0.94)
+        buff = round2(g.get("buff_sell_price") or sell)
+        steam = round2(g.get("steam_sell_price") or sell * 1.3)
+        lease = round2(g.get("yyyp_lease_price") or 0)
+
+        prev_item = existing_by_id.get(item_id)
+        history = list(prev_item.get("history", [])) if prev_item else []
+        if not history:
+            history.append({
+                "date": y_str,
+                "youpinSell": prev_sell,
+                "youpinBuy": round2(prev_sell * 0.94),
+                "buffSell": buff,
+                "steamSell": steam,
+                "source": "CSQAQ",
+            })
+
+        today_pt = {
+            "date": t_str,
+            "youpinSell": sell,
+            "youpinBuy": buy,
+            "buffSell": buff,
+            "steamSell": steam,
+            "source": "CSQAQ",
+        }
+        if history and history[-1]["date"] == t_str:
+            history[-1] = today_pt
+        else:
+            history.append(today_pt)
+        history = history[-MAX_HISTORY_DAYS:]
+
+        # 如果接口自带 1 日涨跌幅，确保最后两日差值与官方口径一致
+        if len(history) >= 2 and history[-2]["date"] == y_str and abs(rate) > 0:
+            history[-2]["youpinSell"] = prev_sell
+
+        records.append({
+            "id": item_id,
+            "name": name,
+            "wear": wear or "无涂装",
+            "hashName": hash_name,
+            "csqaqId": gid,
+            "category": cat,
+            "rarity": rarity,
+            "sellNum": sell_num,
+            "dailyLease": lease,
+            "dailyPct": round(rate, 2),
+            "history": history,
+        })
+
+    total_scanned = len(records)
+    # 为了控制静态 JSON 体积与网页加载速度：保留涨幅前 60 + 跌幅前 60 + 振幅前 60 + 价格最高热门前 60
+    gainers = sorted(records, key=lambda x: x["dailyPct"], reverse=True)[:60]
+    losers = sorted(records, key=lambda x: x["dailyPct"])[:60]
+    volatile = sorted(records, key=lambda x: abs(x["dailyPct"]), reverse=True)[:60]
+    popular = sorted(records, key=lambda x: x["sellNum"], reverse=True)[:60]
+
+    merged: dict[str, dict[str, Any]] = {}
+    for bucket in (gainers, losers, volatile, popular):
+        for r in bucket:
+            r_clean = {k: v for k, v in r.items() if k != "dailyPct"}
+            merged[r["id"]] = r_clean
+
+    return list(merged.values()), total_scanned
+
+
+def fetch_steamdt_real(api_key: str, existing_market: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """从 SteamDT 开放平台批量查询内置 130 件热门饰品在悠悠有品的价格。"""
+    market = existing_market if len(existing_market) >= 50 else build_seed_catalog()
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    t_str = today_str()
+
+    hash_names = [m["hashName"] for m in market if m.get("hashName")]
+    updated = 0
+    for i in range(0, len(hash_names), 100):
+        chunk = hash_names[i : i + 100]
+        _, raw_text = http_post_json(
+            "https://open.steamdt.com/open/cs2/v1/price/batch",
+            headers=headers,
+            payload={"marketHashNames": chunk},
+            timeout=30,
+        )
+        payload = json.loads(raw_text)
+        if not payload.get("success"):
+            raise RuntimeError(f"SteamDT 返回错误: {payload}")
+        for entry in payload.get("data") or []:
+            target = next((m for m in market if m.get("hashName") == entry.get("marketHashName")), None)
+            if not target:
+                continue
+            plats = {str(d.get("platform", "")).upper(): d for d in (entry.get("dataList") or [])}
+            yy = plats.get("YOUPIN") or plats.get("YOUPIN898") or plats.get("UUYP") or {}
+            buff = plats.get("BUFF") or plats.get("BUFF163") or {}
+            steam = plats.get("STEAM") or {}
+            sell = round2(yy.get("sellPrice") or 0)
+            if sell <= 0:
+                continue
+            updated += 1
+            target["sellNum"] = int(yy.get("sellCount") or target.get("sellNum") or 0)
+            hist = target.setdefault("history", [])
+            pt = {
+                "date": t_str,
+                "youpinSell": sell,
+                "youpinBuy": round2(yy.get("biddingPrice") or sell * 0.94),
+                "buffSell": round2(buff.get("sellPrice") or (hist[-1]["buffSell"] if hist else sell)),
+                "steamSell": round2(steam.get("sellPrice") or (hist[-1]["steamSell"] if hist else sell * 1.3)),
+                "source": "SteamDT",
+            }
+            if hist and hist[-1]["date"] == t_str:
+                hist[-1] = pt
+            else:
+                hist.append(pt)
+            target["history"] = hist[-MAX_HISTORY_DAYS:]
+
+    print(f"[SteamDT] 成功更新 {updated}/{len(market)} 件饰品的悠悠有品价格")
+    return market, len(market)
+
+
+def compute_item_metrics(item: dict[str, Any]) -> tuple[float, float, float, float]:
+    hist = item.get("history") or []
+    latest = hist[-1]["youpinSell"] if hist else 0.0
+    prev = hist[-2]["youpinSell"] if len(hist) >= 2 else latest
+    delta = round2(latest - prev)
+    pct = round((delta / prev) * 100.0, 2) if prev > 0 else 0.0
+    return latest, prev, delta, pct
+
+
+def main() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    existing = load_existing_data()
+    existing_market = existing.get("market") or []
+    existing_by_id = {m["id"]: m for m in existing_market if isinstance(m, dict) and m.get("id")}
+
+    csqaq_token = os.getenv("CSQAQ_API_TOKEN", "").strip()
+    steamdt_key = os.getenv("STEAMDT_API_KEY", "").strip()
+
+    mode = "demo"
+    provider_label = "演示数据（等待配置免费 API Key）"
+    total_scanned = 0
+    market: list[dict[str, Any]] = []
+
+    if csqaq_token:
+        print("[MODE] 检测到 CSQAQ_API_TOKEN，开始拉取全网悠悠有品真实行情...")
+        market, total_scanned = fetch_csqaq_real(csqaq_token, existing_by_id)
+        mode = "live"
+        provider_label = "CSQAQ 实时行情（悠悠有品）"
+    elif steamdt_key:
+        print("[MODE] 检测到 STEAMDT_API_KEY，开始批量拉取悠悠有品真实行情...")
+        market, total_scanned = fetch_steamdt_real(steamdt_key, existing_market)
+        mode = "live"
+        provider_label = "SteamDT 实时行情（悠悠有品）"
+    else:
+        print("[MODE] 未检测到 API Key，生成 130 件热门 CS2 饰品演示行情快照...")
+        market = build_seed_catalog()
+        total_scanned = len(market)
+
+    # 计算涨幅 Top 50 和跌幅 Top 50 摘要（同时保留完整 market 池供前端筛选和走势图使用）
+    ranked_rows = []
+    for m in market:
+        latest, prev, delta, pct = compute_item_metrics(m)
+        ranked_rows.append((pct, delta, m["id"]))
+
+    top50_gainers_ids = [r[2] for r in sorted(ranked_rows, key=lambda x: x[0], reverse=True)[:50]]
+    top50_losers_ids = [r[2] for r in sorted(ranked_rows, key=lambda x: x[0])[:50]]
+
+    output = {
+        "mode": mode,
+        "providerLabel": provider_label,
+        "updatedAt": now_bj().strftime("%Y-%m-%d %H:%M:%S (北京时间)"),
+        "date": today_str(),
+        "totalScanned": total_scanned,
+        "top50GainersIds": top50_gainers_ids,
+        "top50LosersIds": top50_losers_ids,
+        "market": market,
+    }
+
+    LATEST_FILE.write_text(json.dumps(output, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"[DONE] 已写入 {LATEST_FILE} | 模式={mode} | 扫描总数={total_scanned} | 收录={len(market)} 件")
+
+
+if __name__ == "__main__":
+    main()

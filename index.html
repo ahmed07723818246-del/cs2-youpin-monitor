@@ -1,0 +1,1220 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>悠悠有品 CS2 饰品每日行情监测 · 每日涨跌幅 Top 50</title>
+  <meta name="description" content="云端每日自动追踪悠悠有品 CS2 饰品价格变化，专门检索每日涨幅前50与跌幅前50饰品榜单，支持自选监控、历史走势与多平台比价。" />
+  <style>
+    :root {
+      --bg: #0f1218;
+      --card: #161b24;
+      --card-hover: #1d2430;
+      --border: #262f3e;
+      --text: #eef2f7;
+      --muted: #8b96a8;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-fg: #ffffff;
+      --up: #ef4444;
+      --down: #10b981;
+      --warn: #f59e0b;
+      --chart-1: #3b82f6;
+      --chart-2: #10b981;
+      --chart-3: #f59e0b;
+      --shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+    }
+    [data-theme="light"] {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --card-hover: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-fg: #ffffff;
+      --up: #dc2626;
+      --down: #059669;
+      --warn: #d97706;
+      --chart-1: #2563eb;
+      --chart-2: #059669;
+      --chart-3: #d97706;
+      --shadow: 0 2px 12px rgba(15, 23, 42, 0.06);
+    }
+    [data-color="intl"] {
+      --up: #10b981;
+      --down: #ef4444;
+    }
+    [data-theme="light"][data-color="intl"] {
+      --up: #059669;
+      --down: #dc2626;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .container {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+    @media (min-width: 640px) {
+      .container { padding: 24px; }
+    }
+
+    /* 顶部栏 */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 15px;
+      flex-shrink: 0;
+    }
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .meta-line {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .badge-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--warn);
+    }
+    .badge-dot.live { background: #10b981; }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+      text-decoration: none;
+    }
+    .btn:hover { background: var(--card-hover); }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+    .btn-danger { color: #ef4444; }
+
+    /* 提示条 */
+    .notice-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      margin-bottom: 16px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .notice-bar strong { color: var(--text); }
+
+    /* 主导航标签 */
+    .main-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .seg-control {
+      display: inline-flex;
+      padding: 4px;
+      border-radius: 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      gap: 4px;
+    }
+    .seg-btn {
+      padding: 6px 14px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .seg-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    /* KPI 网格 */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    @media (min-width: 960px) {
+      .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-value {
+      font-size: 20px;
+      font-weight: 700;
+      margin-top: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .kpi-value-sm {
+      font-size: 15px;
+      font-weight: 600;
+      margin-top: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    /* 面板与表格 */
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+    .toolbar {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .toolbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .input, .select {
+      padding: 7px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12px;
+      outline: none;
+    }
+    .input:focus, .select:focus { border-color: var(--primary); }
+    .input-grow { flex: 1; min-width: 170px; }
+
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th {
+      text-align: left;
+      padding: 10px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    tbody tr { transition: background 0.12s; }
+    tbody tr:hover { background: var(--card-hover); }
+    tbody tr:last-child td { border-bottom: none; }
+
+    .text-right { text-align: right; }
+    .text-center { text-align: center; }
+    .up { color: var(--up); }
+    .down { color: var(--down); }
+    .muted { color: var(--muted); }
+
+    .rank-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .rank-top {
+      background: var(--primary);
+      color: var(--primary-fg);
+    }
+    .item-title-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .rarity-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .r-gold { background: #d97706; }
+    .r-red { background: #dc2626; }
+    .r-pink { background: #db2777; }
+    .r-purple { background: #7c3aed; }
+    .r-blue { background: #2563eb; }
+
+    .item-wear { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .pill-buy { background: rgba(16, 185, 129, 0.18); color: #10b981; }
+    .pill-sell { background: rgba(239, 68, 68, 0.18); color: #ef4444; }
+
+    .hide-sm { display: none; }
+    .hide-md { display: none; }
+    @media (min-width: 640px) { .hide-sm { display: table-cell; } }
+    @media (min-width: 900px) { .hide-md { display: table-cell; } }
+
+    .hidden { display: none !important; }
+
+    /* 弹窗 */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(0, 0, 0, 0.6);
+      backdrop-filter: blur(2px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+    }
+    .modal {
+      width: 100%;
+      max-width: 680px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+      gap: 10px;
+    }
+    .modal-title { margin: 0; font-size: 16px; font-weight: 600; }
+
+    .stat-strip {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    @media (min-width: 600px) {
+      .stat-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    .stat-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(1, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (min-width: 560px) {
+      .form-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .form-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .field input, .field select { width: 100%; }
+
+    .step-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+    .step-card code {
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+    }
+    .link { color: #3b82f6; text-decoration: none; }
+    .link:hover { text-decoration: underline; }
+
+    footer {
+      margin-top: 20px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- 顶部栏 -->
+    <header>
+      <div>
+        <div class="brand">
+          <div class="brand-icon">悠</div>
+          <h1>悠悠有品 CS2 饰品每日监测</h1>
+          <button class="badge" onclick="openGuideModal()" title="查看如何配置免费真实行情 API">
+            <span id="modeDot" class="badge-dot"></span>
+            <span id="modeLabel">加载中...</span>
+          </button>
+        </div>
+        <div class="meta-line">
+          云端更新时间：<span id="updatedAtText" class="tabular">--</span>
+          <span style="margin: 0 6px; opacity: .4;">|</span>
+          扫描饰品数：<span id="scannedText" class="tabular">--</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn" onclick="toggleColorScheme()" id="colorToggleBtn">红涨绿跌</button>
+        <button class="btn" onclick="toggleTheme()" id="themeToggleBtn">浅色模式</button>
+        <button class="btn btn-primary" onclick="openGuideModal()">配置真实 API</button>
+      </div>
+    </header>
+
+    <!-- 演示模式友好提示 -->
+    <div id="demoNotice" class="notice-bar hidden">
+      <div>
+        <strong>当前展示演示数据：</strong>网站与每日自动更新云端任务已全部就绪！随时填入免费的 <strong>CSQAQ ApiToken</strong>，每天北京时间 09:00 与 21:00 自动刷新真实悠悠有品全网 Top 50。
+      </div>
+      <button class="btn btn-sm btn-primary" onclick="openGuideModal()">2 分钟配置指南</button>
+    </div>
+
+    <!-- Toast 提示 -->
+    <div id="toastBar" class="notice-bar hidden">
+      <span id="toastMsg"></span>
+      <button class="btn btn-sm" onclick="hideToast()">关闭</button>
+    </div>
+
+    <!-- 主视图切换 -->
+    <nav class="main-nav">
+      <div class="seg-control">
+        <button id="navTop50" class="seg-btn active" onclick="switchView('top50')">每日涨跌幅 Top 50</button>
+        <button id="navWatch" class="seg-btn" onclick="switchView('watchlist')">我的自选监控 (<span id="watchCount">0</span>)</button>
+      </div>
+      <div class="actions">
+        <button class="btn btn-sm" onclick="reloadCloudData()">刷新云端数据</button>
+        <button class="btn btn-sm" onclick="exportCurrentCSV()">导出 CSV 表格</button>
+      </div>
+    </nav>
+
+    <!-- ==================== 视图一：每日涨跌幅 Top 50 ==================== -->
+    <section id="viewTop50">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">今日涨幅第一名</div>
+          <div id="kpiMaxGainName" class="kpi-value-sm">--</div>
+          <div id="kpiMaxGainVal" class="kpi-sub tabular">--</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">今日跌幅第一名</div>
+          <div id="kpiMaxDropName" class="kpi-value-sm">--</div>
+          <div id="kpiMaxDropVal" class="kpi-sub tabular">--</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">涨幅 Top 50 均幅</div>
+          <div id="kpiAvgGain" class="kpi-value tabular">--</div>
+          <div id="kpiGainCount" class="kpi-sub">--</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">跌幅 Top 50 均幅</div>
+          <div id="kpiAvgDrop" class="kpi-value tabular">--</div>
+          <div id="kpiDropCount" class="kpi-sub">--</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="toolbar">
+          <div class="toolbar-row">
+            <div class="seg-control">
+              <button id="tabGainers" class="seg-btn active" onclick="setRankMode('gainers')">涨幅最多 Top 50</button>
+              <button id="tabLosers" class="seg-btn" onclick="setRankMode('losers')">跌幅最多 Top 50</button>
+              <button id="tabVolatile" class="seg-btn" onclick="setRankMode('volatile')">振幅最大 Top 50</button>
+            </div>
+            <div class="muted" style="font-size:12px;">点击任意饰品行可查看历史走势与多平台比价</div>
+          </div>
+
+          <div class="toolbar-row">
+            <input id="rankSearch" class="input input-grow" type="text" placeholder="搜索饰品名称（如：蝴蝶刀、二西莫夫、迈阿密...）" oninput="renderTop50()" />
+            <select id="rankCat" class="select" onchange="renderTop50()">
+              <option value="全部">全部品类</option>
+              <option value="刀具">刀具</option>
+              <option value="手套">手套</option>
+              <option value="步枪">步枪</option>
+              <option value="狙击枪">狙击枪</option>
+              <option value="手枪">手枪</option>
+              <option value="印花/箱子">印花/箱子</option>
+            </select>
+            <select id="rankPrice" class="select" onchange="renderTop50()">
+              <option value="all">全部价位</option>
+              <option value="under100">百元以下 (&lt;¥100)</option>
+              <option value="100to1000">进阶 (¥100 - ¥1,000)</option>
+              <option value="1000to5000">高端 (¥1,000 - ¥5,000)</option>
+              <option value="over5000">顶配 (&gt;¥5,000)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="text-center" style="width:52px;">排名</th>
+                <th>饰品名称 / 磨损</th>
+                <th class="hide-md">品类</th>
+                <th class="text-right hide-sm">昨日参考价</th>
+                <th class="text-right">悠悠今日底价</th>
+                <th class="text-right">日涨跌幅 / 涨跌额</th>
+                <th class="text-right hide-md">在售量</th>
+                <th class="text-center hide-md">近7日趋势</th>
+                <th class="text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="top50Body" class="tabular">
+              <tr><td colspan="9" class="text-center muted" style="padding:36px;">正在加载每日行情数据...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 视图二：我的自选监控 ==================== -->
+    <section id="viewWatchlist" class="hidden">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">自选组合总估值</div>
+          <div id="wTotalVal" class="kpi-value tabular">¥0</div>
+          <div id="wTotalDelta" class="kpi-sub tabular">较昨日 --</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">自选数量 / 今日涨跌</div>
+          <div id="wCountVal" class="kpi-value tabular">0 件</div>
+          <div id="wUpDown" class="kpi-sub">--</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">持仓总盈亏（已填成本项）</div>
+          <div id="wTotalPnl" class="kpi-value tabular">--</div>
+          <div class="kpi-sub">可在自选行编辑成本价与预警线</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">触发价格预警</div>
+          <div id="wAlertCount" class="kpi-value tabular">0</div>
+          <div id="wAlertDesc" class="kpi-sub">均在正常区间</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="toolbar">
+          <div class="toolbar-row">
+            <strong>我的自选饰品（保存在当前设备浏览器，价格自动同步云端每日快照）</strong>
+            <button class="btn btn-sm btn-primary" onclick="switchView('top50')">从 Top 50 添加饰品</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>饰品名称 / 磨损</th>
+                <th class="text-right">悠悠今日底价</th>
+                <th class="text-right">日涨跌幅</th>
+                <th class="text-right hide-sm">购入成本 / 盈亏</th>
+                <th class="text-right hide-md">抄底 / 止盈预警</th>
+                <th class="text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="watchBody" class="tabular"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <div>
+        数据由 GitHub Actions 每天北京时间 09:00 与 21:00 自动拉取并发布至 GitHub Pages · 0 元免费托管
+      </div>
+      <div>
+        <a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor" target="_blank" rel="noopener">查看 GitHub 仓库</a>
+        <span style="margin:0 6px;opacity:.4;">|</span>
+        <a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/actions" target="_blank" rel="noopener">手动立即刷新任务</a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- 单品详情与历史走势弹窗 -->
+  <div id="detailModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeDetailModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2 id="dmTitle" class="modal-title">--</h2>
+          <div id="dmSub" class="muted" style="font-size:12px;margin-top:2px;">--</div>
+        </div>
+        <button class="btn btn-sm" onclick="closeDetailModal()">关闭</button>
+      </div>
+      <div id="dmBody"></div>
+    </div>
+  </div>
+
+  <!-- 自选编辑成本/预警弹窗 -->
+  <div id="editWatchModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeEditWatchModal()">
+    <div class="modal" style="max-width:460px;">
+      <div class="modal-header">
+        <h2 id="ewTitle" class="modal-title">设置成本价与预警线</h2>
+        <button class="btn btn-sm" onclick="closeEditWatchModal()">关闭</button>
+      </div>
+      <form onsubmit="saveWatchMeta(event)">
+        <input type="hidden" id="ewId" />
+        <div class="form-grid" style="margin-bottom:16px;">
+          <div class="field">
+            <label>我的购入成本价 (¥，选填)</label>
+            <input id="ewCost" class="input tabular" type="number" step="0.01" min="0" placeholder="用于自动计算持仓盈亏" />
+          </div>
+          <div class="field">
+            <label>低价抄底预警线 (≤ ¥，选填)</label>
+            <input id="ewBuy" class="input tabular" type="number" step="0.01" min="0" placeholder="跌破此价显示绿色抄底提示" />
+          </div>
+          <div class="field">
+            <label>高价止盈预警线 (≥ ¥，选填)</label>
+            <input id="ewSell" class="input tabular" type="number" step="0.01" min="0" placeholder="涨超此价显示红色止盈提示" />
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="btn" onclick="closeEditWatchModal()">取消</button>
+          <button type="submit" class="btn btn-primary">保存设置</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 免费接入真实 API 配置指南弹窗 -->
+  <div id="guideModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeGuideModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 class="modal-title">2 分钟切换为「真实悠悠有品每日 Top 50」</h2>
+        <button class="btn btn-sm" onclick="closeGuideModal()">关闭</button>
+      </div>
+      <div class="step-card">
+        <strong>第 1 步：免费领一个 CSQAQ ApiToken</strong><br/>
+        打开 <a class="link" href="https://csqaq.com" target="_blank" rel="noopener">csqaq.com</a> 免费注册登录 → 点击右上角头像 → 复制你的 <code>ApiToken</code>（支持全网悠悠有品涨跌幅 Top 50，且我们的云端脚本会自动绑定运行 IP）。
+      </div>
+      <div class="step-card">
+        <strong>第 2 步：把密钥填进你的 GitHub 安全保险箱（别人看不到）</strong><br/>
+        1. 点击直达设置页：<a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/settings/secrets/actions" target="_blank" rel="noopener">打开 GitHub Secrets 设置页 →</a><br/>
+        2. 点击绿色的 <strong>New repository secret</strong><br/>
+        3. Name 填 <code>CSQAQ_API_TOKEN</code>，Secret 粘贴你的 ApiToken，点击 <strong>Add secret</strong> 保存。<br/>
+        <span class="muted">（如果你更喜欢用 SteamDT 的免费 Key，Name 填 <code>STEAMDT_API_KEY</code> 即可）</span>
+      </div>
+      <div class="step-card">
+        <strong>第 3 步：点击立即运行一次，马上看到真实行情</strong><br/>
+        打开 <a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/actions" target="_blank" rel="noopener">GitHub Actions 任务页 →</a> → 点左侧 <strong>每日更新悠悠有品 CS2 行情与 Top 50</strong> → 点右侧 <strong>Run workflow</strong>，等 30 秒后刷新本网页即可！以后每天 09:00 和 21:00 会全自动更新。
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const WATCH_KEY = 'youpin_cloud_watch_v1';
+    const PREF_KEY = 'youpin_cloud_pref_v1';
+
+    let cloudData = { mode: 'demo', providerLabel: '加载中', updatedAt: '--', totalScanned: 0, market: [] };
+    let currentView = 'top50';
+    let rankMode = 'gainers';
+    let prefs = loadPrefs();
+    let watchMap = loadWatchMap(); // { [id]: { cost, buyAlert, sellAlert } }
+
+    function loadPrefs() {
+      try {
+        return { theme: 'dark', color: 'cn', ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') };
+      } catch (e) { return { theme: 'dark', color: 'cn' }; }
+    }
+
+    function savePrefs() {
+      try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) {}
+    }
+
+    function loadWatchMap() {
+      try {
+        const raw = localStorage.getItem(WATCH_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (e) {}
+      return null; // null 表示首次访问，加载数据后默认关注前 5 件热门
+    }
+
+    function saveWatchMap() {
+      try { localStorage.setItem(WATCH_KEY, JSON.stringify(watchMap || {})); } catch (e) {}
+    }
+
+    function applyPrefs() {
+      document.documentElement.setAttribute('data-theme', prefs.theme);
+      document.documentElement.setAttribute('data-color', prefs.color);
+      document.getElementById('themeToggleBtn').textContent = prefs.theme === 'dark' ? '浅色模式' : '深色模式';
+      document.getElementById('colorToggleBtn').textContent = prefs.color === 'cn' ? '红涨绿跌' : '绿涨红跌';
+    }
+
+    function toggleTheme() {
+      prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark';
+      savePrefs();
+      applyPrefs();
+      renderAll();
+    }
+
+    function toggleColorScheme() {
+      prefs.color = prefs.color === 'cn' ? 'intl' : 'cn';
+      savePrefs();
+      applyPrefs();
+      renderAll();
+    }
+
+    function round2(n) { return Math.round(Number(n) * 100) / 100; }
+
+    function fmtMoney(n) {
+      if (n === null || n === undefined || isNaN(n)) return '--';
+      const abs = Math.abs(n);
+      const formatted = abs >= 1000
+        ? abs.toLocaleString('zh-CN', { minimumFractionDigits: abs % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })
+        : abs.toFixed(abs % 1 === 0 ? 0 : 2);
+      return (n < 0 ? '-¥' : '¥') + formatted;
+    }
+
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function getStats(item) {
+      const h = item.history || [];
+      const latest = h[h.length - 1] || { date: '--', youpinSell: 0, youpinBuy: 0, buffSell: 0, steamSell: 0 };
+      const prev = h.length >= 2 ? h[h.length - 2] : latest;
+      const delta = round2(latest.youpinSell - prev.youpinSell);
+      const pct = prev.youpinSell > 0 ? (delta / prev.youpinSell) * 100 : 0;
+      const leaseApr = latest.youpinSell > 0 && item.dailyLease > 0 ? ((item.dailyLease * 365) / latest.youpinSell) * 100 : 0;
+      return { latest, prev, delta, pct, leaseApr };
+    }
+
+    function deltaClass(v) {
+      if (v > 0) return 'up';
+      if (v < 0) return 'down';
+      return 'muted';
+    }
+
+    function showToast(msg) {
+      document.getElementById('toastMsg').textContent = msg;
+      document.getElementById('toastBar').classList.remove('hidden');
+    }
+
+    function hideToast() { document.getElementById('toastBar').classList.add('hidden'); }
+
+    function switchView(v) {
+      currentView = v;
+      document.getElementById('viewTop50').classList.toggle('hidden', v !== 'top50');
+      document.getElementById('viewWatchlist').classList.toggle('hidden', v !== 'watchlist');
+      document.getElementById('navTop50').classList.toggle('active', v === 'top50');
+      document.getElementById('navWatch').classList.toggle('active', v === 'watchlist');
+      renderAll();
+    }
+
+    function setRankMode(m) {
+      rankMode = m;
+      document.getElementById('tabGainers').classList.toggle('active', m === 'gainers');
+      document.getElementById('tabLosers').classList.toggle('active', m === 'losers');
+      document.getElementById('tabVolatile').classList.toggle('active', m === 'volatile');
+      renderTop50();
+    }
+
+    function buildSparkline(history, pct) {
+      const slice = (history || []).slice(-7);
+      if (slice.length < 2) return '';
+      const vals = slice.map(d => d.youpinSell);
+      const min = Math.min(...vals), max = Math.max(...vals);
+      const span = max - min || 1;
+      const w = 66, h = 24, pad = 2;
+      const pts = vals.map((v, i) => `${(pad + (i / (vals.length - 1)) * (w - pad * 2)).toFixed(1)},${(h - pad - ((v - min) / span) * (h - pad * 2)).toFixed(1)}`).join(' ');
+      const stroke = pct > 0 ? 'var(--up)' : (pct < 0 ? 'var(--down)' : 'var(--muted)');
+      return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polyline fill="none" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="${pts}" /></svg>`;
+    }
+
+    function getFilteredTop50() {
+      const kw = (document.getElementById('rankSearch').value || '').trim().toLowerCase();
+      const cat = document.getElementById('rankCat').value;
+      const priceRange = document.getElementById('rankPrice').value;
+
+      let list = (cloudData.market || []).map(item => ({ item, st: getStats(item) }));
+      list = list.filter(({ item, st }) => {
+        if (cat !== '全部' && item.category !== cat) return false;
+        const p = st.latest.youpinSell;
+        if (priceRange === 'under100' && p >= 100) return false;
+        if (priceRange === '100to1000' && (p < 100 || p > 1000)) return false;
+        if (priceRange === '1000to5000' && (p < 1000 || p > 5000)) return false;
+        if (priceRange === 'over5000' && p <= 5000) return false;
+        if (kw && !`${item.name} ${item.wear} ${item.hashName || ''}`.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+
+      if (rankMode === 'gainers') list.sort((a, b) => b.st.pct - a.st.pct);
+      else if (rankMode === 'losers') list.sort((a, b) => a.st.pct - b.st.pct);
+      else list.sort((a, b) => Math.abs(b.st.pct) - Math.abs(a.st.pct));
+
+      return list.slice(0, 50);
+    }
+
+    function renderTop50() {
+      const all = (cloudData.market || []).map(item => ({ item, st: getStats(item) }));
+      const gainAll = [...all].sort((a, b) => b.st.pct - a.st.pct);
+      const loseAll = [...all].sort((a, b) => a.st.pct - b.st.pct);
+
+      if (gainAll[0]) {
+        const g = gainAll[0];
+        document.getElementById('kpiMaxGainName').textContent = `${g.item.name} (${g.item.wear})`;
+        const el = document.getElementById('kpiMaxGainVal');
+        el.textContent = `+${g.st.pct.toFixed(2)}% · ${fmtMoney(g.st.latest.youpinSell)}`;
+        el.className = `kpi-sub tabular ${deltaClass(g.st.delta)}`;
+      }
+      if (loseAll[0]) {
+        const l = loseAll[0];
+        document.getElementById('kpiMaxDropName').textContent = `${l.item.name} (${l.item.wear})`;
+        const el = document.getElementById('kpiMaxDropVal');
+        el.textContent = `${l.st.pct.toFixed(2)}% · ${fmtMoney(l.st.latest.youpinSell)}`;
+        el.className = `kpi-sub tabular ${deltaClass(l.st.delta)}`;
+      }
+
+      const g50 = gainAll.slice(0, 50), l50 = loseAll.slice(0, 50);
+      const avgG = g50.reduce((s, x) => s + x.st.pct, 0) / Math.max(1, g50.length);
+      const avgL = l50.reduce((s, x) => s + x.st.pct, 0) / Math.max(1, l50.length);
+
+      const agEl = document.getElementById('kpiAvgGain');
+      agEl.textContent = `${avgG >= 0 ? '+' : ''}${avgG.toFixed(2)}%`;
+      agEl.className = `kpi-value tabular ${deltaClass(avgG)}`;
+      document.getElementById('kpiGainCount').textContent = `收录中 ${all.filter(x => x.st.pct > 0).length} 件上涨`;
+
+      const alEl = document.getElementById('kpiAvgDrop');
+      alEl.textContent = `${avgL >= 0 ? '+' : ''}${avgL.toFixed(2)}%`;
+      alEl.className = `kpi-value tabular ${deltaClass(avgL)}`;
+      document.getElementById('kpiDropCount').textContent = `收录中 ${all.filter(x => x.st.pct < 0).length} 件下跌`;
+
+      const ranked = getFilteredTop50();
+      const tbody = document.getElementById('top50Body');
+      if (ranked.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="9" class="text-center muted" style="padding:36px;">当前筛选条件下暂无匹配饰品</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = ranked.map(({ item, st }, i) => {
+        const rank = i + 1;
+        const sgn = st.pct > 0 ? '+' : '';
+        const watched = Boolean(watchMap && watchMap[item.id]);
+        return `
+          <tr>
+            <td class="text-center"><span class="rank-num ${rank <= 3 ? 'rank-top' : ''}">${rank}</span></td>
+            <td>
+              <div class="item-title-cell" onclick="openDetailModal('${item.id}')">
+                <span class="rarity-dot r-${item.rarity || 'red'}"></span>
+                <div>
+                  <div style="font-weight:600;">${esc(item.name)}</div>
+                  <div class="item-wear">${esc(item.wear)}</div>
+                </div>
+              </div>
+            </td>
+            <td class="hide-md muted">${esc(item.category)}</td>
+            <td class="text-right hide-sm muted">${fmtMoney(st.prev.youpinSell)}</td>
+            <td class="text-right" style="font-weight:700;">${fmtMoney(st.latest.youpinSell)}</td>
+            <td class="text-right ${deltaClass(st.delta)}">
+              <div style="font-weight:700;">${sgn}${st.pct.toFixed(2)}%</div>
+              <div style="font-size:12px;opacity:.85;">${sgn}${fmtMoney(st.delta)}</div>
+            </td>
+            <td class="text-right hide-md muted">${item.sellNum || '--'}</td>
+            <td class="text-center hide-md">${buildSparkline(item.history, st.pct)}</td>
+            <td class="text-right" style="white-space:nowrap;">
+              <button class="btn btn-sm ${watched ? '' : 'btn-primary'}" onclick="toggleWatch('${item.id}')">
+                ${watched ? '已自选' : '+ 自选'}
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderWatchlist() {
+      const mMap = new Map((cloudData.market || []).map(m => [m.id, m]));
+      const ids = Object.keys(watchMap || {}).filter(id => mMap.has(id));
+      document.getElementById('watchCount').textContent = ids.length;
+
+      let totalVal = 0, totalPrev = 0, upCnt = 0, downCnt = 0, totalPnl = 0, hasCost = false, alerts = [];
+      const rows = ids.map(id => {
+        const item = mMap.get(id);
+        const meta = watchMap[id] || {};
+        const st = getStats(item);
+        totalVal += st.latest.youpinSell;
+        totalPrev += st.prev.youpinSell;
+        if (st.delta > 0) upCnt++; else if (st.delta < 0) downCnt++;
+        if (meta.cost > 0) {
+          hasCost = true;
+          totalPnl += (st.latest.youpinSell - meta.cost);
+        }
+        const hitBuy = meta.buyAlert > 0 && st.latest.youpinSell <= meta.buyAlert;
+        const hitSell = meta.sellAlert > 0 && st.latest.youpinSell >= meta.sellAlert;
+        if (hitBuy) alerts.push(`${item.name}(抄底)`);
+        if (hitSell) alerts.push(`${item.name}(止盈)`);
+        return { item, meta, st, hitBuy, hitSell };
+      });
+
+      const tDelta = round2(totalVal - totalPrev);
+      const tPct = totalPrev > 0 ? (tDelta / totalPrev) * 100 : 0;
+      const ts = tDelta > 0 ? '+' : '';
+      document.getElementById('wTotalVal').textContent = fmtMoney(round2(totalVal));
+      const tdEl = document.getElementById('wTotalDelta');
+      tdEl.textContent = `较昨日 ${ts}${fmtMoney(tDelta)} (${ts}${tPct.toFixed(2)}%)`;
+      tdEl.className = `kpi-sub tabular ${deltaClass(tDelta)}`;
+
+      document.getElementById('wCountVal').textContent = `${ids.length} 件`;
+      document.getElementById('wUpDown').textContent = `${upCnt} 涨 / ${downCnt} 跌`;
+
+      const pnlEl = document.getElementById('wTotalPnl');
+      pnlEl.textContent = hasCost ? `${totalPnl >= 0 ? '+' : ''}${fmtMoney(round2(totalPnl))}` : '未填成本';
+      pnlEl.className = `kpi-value tabular ${hasCost ? deltaClass(totalPnl) : 'muted'}`;
+
+      document.getElementById('wAlertCount').textContent = alerts.length;
+      document.getElementById('wAlertDesc').textContent = alerts.length ? alerts.join('、') : '均在正常区间';
+
+      const tbody = document.getElementById('watchBody');
+      if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="text-center muted" style="padding:36px;">还没有自选饰品，去「每日涨跌幅 Top 50」里点 + 自选 即可添加</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = rows.map(({ item, meta, st, hitBuy, hitSell }) => {
+        const sgn = st.pct > 0 ? '+' : '';
+        const pnl = meta.cost > 0 ? round2(st.latest.youpinSell - meta.cost) : null;
+        return `
+          <tr>
+            <td>
+              <div class="item-title-cell" onclick="openDetailModal('${item.id}')">
+                <span class="rarity-dot r-${item.rarity || 'red'}"></span>
+                <div>
+                  <div style="font-weight:600;">${esc(item.name)}</div>
+                  <div class="item-wear">
+                    ${esc(item.wear)}
+                    ${hitBuy ? '<span class="pill pill-buy">已到抄底价</span>' : ''}
+                    ${hitSell ? '<span class="pill pill-sell">已达止盈价</span>' : ''}
+                  </div>
+                </div>
+              </div>
+            </td>
+            <td class="text-right" style="font-weight:700;">${fmtMoney(st.latest.youpinSell)}</td>
+            <td class="text-right ${deltaClass(st.delta)}" style="font-weight:600;">${sgn}${st.pct.toFixed(2)}%</td>
+            <td class="text-right hide-sm">
+              ${pnl !== null ? `<div class="${deltaClass(pnl)}" style="font-weight:600;">${pnl >= 0 ? '+' : ''}${fmtMoney(pnl)}</div><div class="muted" style="font-size:12px;">成本 ${fmtMoney(meta.cost)}</div>` : '<span class="muted">--</span>'}
+            </td>
+            <td class="text-right hide-md muted" style="font-size:12px;">
+              ${meta.buyAlert > 0 ? '买≤' + fmtMoney(meta.buyAlert) : '买--'} / ${meta.sellAlert > 0 ? '卖≥' + fmtMoney(meta.sellAlert) : '卖--'}
+            </td>
+            <td class="text-right" style="white-space:nowrap;">
+              <button class="btn btn-sm" onclick="openEditWatchModal('${item.id}')">设预警</button>
+              <button class="btn btn-sm btn-danger" onclick="toggleWatch('${item.id}')">移除</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function toggleWatch(id) {
+      if (!watchMap) watchMap = {};
+      if (watchMap[id]) {
+        delete watchMap[id];
+        showToast('已从自选移除');
+      } else {
+        watchMap[id] = { cost: 0, buyAlert: 0, sellAlert: 0 };
+        showToast('已加入我的自选监控！');
+      }
+      saveWatchMap();
+      renderAll();
+    }
+
+    function openEditWatchModal(id) {
+      const item = (cloudData.market || []).find(m => m.id === id);
+      if (!item) return;
+      const meta = (watchMap && watchMap[id]) || {};
+      document.getElementById('ewId').value = id;
+      document.getElementById('ewTitle').textContent = `${item.name} · 成本与预警`;
+      document.getElementById('ewCost').value = meta.cost || '';
+      document.getElementById('ewBuy').value = meta.buyAlert || '';
+      document.getElementById('ewSell').value = meta.sellAlert || '';
+      document.getElementById('editWatchModal').classList.remove('hidden');
+    }
+
+    function closeEditWatchModal() { document.getElementById('editWatchModal').classList.add('hidden'); }
+
+    function saveWatchMeta(e) {
+      e.preventDefault();
+      const id = document.getElementById('ewId').value;
+      if (!watchMap) watchMap = {};
+      watchMap[id] = {
+        cost: parseFloat(document.getElementById('ewCost').value) || 0,
+        buyAlert: parseFloat(document.getElementById('ewBuy').value) || 0,
+        sellAlert: parseFloat(document.getElementById('ewSell').value) || 0
+      };
+      saveWatchMap();
+      closeEditWatchModal();
+      renderAll();
+      showToast('已保存成本价与预警线设置');
+    }
+
+    // 单品详情 SVG 走势图
+    function buildDetailChart(history) {
+      const data = (history || []).slice(-30);
+      if (data.length === 0) return '<div class="muted text-center" style="padding:24px;">暂无历史数据</div>';
+      const vals = data.flatMap(d => [d.youpinSell, d.youpinBuy, d.buffSell].filter(v => v > 0));
+      const rawMin = Math.min(...vals), rawMax = Math.max(...vals);
+      const padV = (rawMax - rawMin) * 0.14 || rawMax * 0.05 || 5;
+      const yMin = Math.max(0, rawMin - padV), yMax = rawMax + padV, ySpan = yMax - yMin || 1;
+
+      const W = 600, H = 220, padL = 58, padR = 14, padT = 14, padB = 28;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const xPos = i => padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW);
+      const yPos = v => padT + plotH - ((v - yMin) / ySpan) * plotH;
+
+      let grid = '';
+      for (let i = 0; i <= 3; i++) {
+        const v = yMin + (ySpan * i) / 3;
+        const y = yPos(v).toFixed(1);
+        grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--border)" stroke-dasharray="3,3" />
+          <text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" font-size="12" fill="var(--muted)">${v >= 1000 ? Math.round(v) : v.toFixed(0)}</text>`;
+      }
+      let xLab = '';
+      const step = Math.max(1, Math.floor((data.length - 1) / 4));
+      for (let i = 0; i < data.length; i += step) {
+        xLab += `<text x="${xPos(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="12" fill="var(--muted)">${data[i].date.slice(5)}</text>`;
+      }
+
+      const linePts = key => data.map((d, i) => `${xPos(i).toFixed(1)},${yPos(d[key] || d.youpinSell).toFixed(1)}`).join(' ');
+      const sellPts = linePts('youpinSell');
+      const area = `${xPos(0).toFixed(1)},${padT + plotH} ${sellPts} ${xPos(data.length - 1).toFixed(1)},${padT + plotH}`;
+
+      return `
+        <div style="overflow-x:auto;">
+          <svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:300px;height:auto;display:block;">
+            ${grid}
+            ${data.length > 1 ? `<polygon points="${area}" fill="var(--chart-1)" opacity="0.1" />` : ''}
+            <polyline fill="none" stroke="var(--chart-3)" stroke-width="1.4" stroke-dasharray="4,3" points="${linePts('buffSell')}" />
+            <polyline fill="none" stroke="var(--chart-2)" stroke-width="1.4" points="${linePts('youpinBuy')}" />
+            <polyline fill="none" stroke="var(--chart-1)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${sellPts}" />
+            ${xLab}
+          </svg>
+          <div class="muted" style="font-size:12px;display:flex;gap:14px;justify-content:center;margin-top:4px;">
+            <span><b style="color:var(--chart-1);">●</b> 悠悠售价</span>
+            <span><b style="color:var(--chart-2);">●</b> 悠悠求购</span>
+            <span><b style="color:var(--chart-3);">●</b> BUFF 参考价</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function openDetailModal(id) {
+      const item = (cloudData.market || []).find(m => m.id === id);
+      if (!item) return;
+      const st = getStats(item);
+      const sgn = st.delta > 0 ? '+' : '';
+      document.getElementById('dmTitle').textContent = `${item.name} (${item.wear})`;
+      document.getElementById('dmSub').textContent = `${item.hashName || ''} · 品类：${item.category}`;
+
+      const steamRatio = st.latest.steamSell > 0 ? ((st.latest.youpinSell / (st.latest.steamSell * 0.87)) * 100).toFixed(1) + '%' : '--';
+      document.getElementById('dmBody').innerHTML = `
+        <div class="stat-strip tabular">
+          <div class="stat-box">
+            <div class="kpi-label">悠悠今日底价</div>
+            <div style="font-size:16px;font-weight:700;margin-top:4px;">${fmtMoney(st.latest.youpinSell)}</div>
+            <div class="${deltaClass(st.delta)}" style="font-size:12px;">${sgn}${fmtMoney(st.delta)} (${sgn}${st.pct.toFixed(2)}%)</div>
+          </div>
+          <div class="stat-box">
+            <div class="kpi-label">悠悠求购 / BUFF</div>
+            <div style="font-size:15px;font-weight:600;margin-top:4px;">${fmtMoney(st.latest.youpinBuy)}</div>
+            <div class="muted" style="font-size:12px;">BUFF ${fmtMoney(st.latest.buffSell)}</div>
+          </div>
+          <div class="stat-box">
+            <div class="kpi-label">Steam 挂刀比例</div>
+            <div style="font-size:15px;font-weight:600;margin-top:4px;">${steamRatio}</div>
+            <div class="muted" style="font-size:12px;">Steam ${fmtMoney(st.latest.steamSell)}</div>
+          </div>
+          <div class="stat-box">
+            <div class="kpi-label">短租日租 / 年化</div>
+            <div style="font-size:15px;font-weight:600;margin-top:4px;">${item.dailyLease > 0 ? fmtMoney(item.dailyLease) + '/天' : '--'}</div>
+            <div class="muted" style="font-size:12px;">${st.leaseApr > 0 ? '约 ' + st.leaseApr.toFixed(1) + '% 年化' : '在售 ' + (item.sellNum || '--') + ' 件'}</div>
+          </div>
+        </div>
+        ${buildDetailChart(item.history)}
+      `;
+      document.getElementById('detailModal').classList.remove('hidden');
+    }
+
+    function closeDetailModal() { document.getElementById('detailModal').classList.add('hidden'); }
+    function openGuideModal() { document.getElementById('guideModal').classList.remove('hidden'); }
+    function closeGuideModal() { document.getElementById('guideModal').classList.add('hidden'); }
+
+    function exportCurrentCSV() {
+      const ranked = getFilteredTop50();
+      const mapTitle = { gainers: '涨幅Top50', losers: '跌幅Top50', volatile: '振幅Top50' };
+      const headers = ['排名', '饰品名称', '磨损', '品类', '昨日参考价(¥)', '悠悠今日底价(¥)', '日涨跌幅(%)', '日涨跌额(¥)', '在售数量'];
+      const rows = ranked.map(({ item, st }, idx) => [
+        idx + 1, `"${item.name}"`, `"${item.wear}"`, `"${item.category}"`,
+        st.prev.youpinSell, st.latest.youpinSell, st.pct.toFixed(2), st.delta, item.sellNum || 0
+      ].join(','));
+      const blob = new Blob(['\uFEFF' + [headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `悠悠有品_${mapTitle[rankMode]}_${cloudData.date || 'latest'}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      showToast(`已导出 ${ranked.length} 条 ${mapTitle[rankMode]} 数据！`);
+    }
+
+    function renderAll() {
+      document.getElementById('updatedAtText').textContent = cloudData.updatedAt || '--';
+      document.getElementById('scannedText').textContent = `${cloudData.totalScanned || (cloudData.market || []).length} 件`;
+      const isLive = cloudData.mode === 'live';
+      document.getElementById('modeDot').className = `badge-dot ${isLive ? 'live' : ''}`;
+      document.getElementById('modeLabel').textContent = cloudData.providerLabel || (isLive ? '实时行情' : '演示模式');
+      document.getElementById('demoNotice').classList.toggle('hidden', isLive);
+      renderTop50();
+      renderWatchlist();
+    }
+
+    async function reloadCloudData() {
+      try {
+        const resp = await fetch(`./data/latest.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        cloudData = await resp.json();
+        if (watchMap === null && Array.isArray(cloudData.market)) {
+          watchMap = {};
+          cloudData.market.slice(0, 6).forEach(m => { watchMap[m.id] = { cost: 0, buyAlert: 0, sellAlert: 0 }; });
+          saveWatchMap();
+        }
+        renderAll();
+      } catch (err) {
+        document.getElementById('top50Body').innerHTML = `<tr><td colspan="9" class="text-center muted" style="padding:36px;">加载数据失败：${esc(err.message)}</td></tr>`;
+      }
+    }
+
+    applyPrefs();
+    reloadCloudData();
+  </script>
+</body>
+</html>
