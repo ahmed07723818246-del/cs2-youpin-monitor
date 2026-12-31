@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         悠悠有品 CS2 高价贴纸枪雷达 (SP%秒算 + 一键只看高价贴纸)
 // @namespace    https://xgod.dpdns.org/
-// @version      1.0.0
+// @version      1.0.1
 // @description  在悠悠有品商品列表页直接标注每把在售枪皮的贴纸实时市价、贴纸总值、溢价金额与吃贴率(SP%)；支持一键隐藏无高价印花的普通枪皮、按SP%/溢价/低价重排当前页。纯本地页面增强，不额外请求悠悠接口。
 // @author       xgod.dpdns.org
 // @match        https://www.youpin898.com/*
 // @match        https://youpin898.com/*
+// @match        https://xgod.dpdns.org/*
 // @connect      xgod.dpdns.org
 // @grant        GM_xmlhttpRequest
 // @grant        GM_addStyle
@@ -18,6 +19,13 @@
 
 (function () {
   'use strict';
+
+  const SCRIPT_VERSION = '1.0.1';
+  if (window.location.hostname === 'xgod.dpdns.org') {
+    document.documentElement.dataset.ypsrVersion = SCRIPT_VERSION;
+    window.dispatchEvent(new CustomEvent('ypsr-ready', { detail: { version: SCRIPT_VERSION } }));
+    return;
+  }
 
   const PRICE_API_URL = 'https://xgod.dpdns.org/data/sticker_prices.json';
   const STORAGE_KEY = 'ypsr_prefs_v1';

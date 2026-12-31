@@ -332,6 +332,7 @@
 
       <div class="actions">
         <button id="headerRefreshBtn" class="btn btn-primary" onclick="reloadCloudData(true, true)" title="强制绕过浏览器与CDN缓存，立即拉取云端最新行情">🔄 刷新最新行情</button>
+        <button id="headerScriptBtn" class="btn" onclick="openScriptModal()" title="安装悠悠有品高价贴纸枪雷达油猴脚本，新设备换机引导">🧩 贴纸雷达脚本</button>
         <span id="accountActions" class="actions">
           <button class="btn btn-primary" onclick="openAuthModal('login')">👤 登录 / 注册</button>
         </span>
@@ -733,6 +734,60 @@
         <strong>第 3 步：立刻触发一次抓取，验证绿灯变亮！</strong><br/>
         打开 <a class="link" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/actions" target="_blank" rel="noopener">GitHub Actions 页面 →</a> → 点左侧 <strong>每2小时更新悠悠有品 CS2 行情与 Top 50</strong> → 点右侧 <strong>Run workflow</strong>。<br/>
         等约 30 秒刷新本页面，顶部状态看板变成 <strong>绿色「✅ 已验证真实行情」</strong>，即代表全网数据已真实接入！此后每 2 小时自动刷新一次。
+      </div>
+    </div>
+  </div>
+
+  <!-- 悠悠有品高价贴纸枪雷达（油猴脚本安装引导弹窗） -->
+  <div id="scriptModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeScriptModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title">🧩 悠悠有品高价贴纸枪雷达（油猴脚本安装引导）</h2>
+          <div class="muted" style="font-size:12px;margin-top:2px;">换新电脑 / 新浏览器时打开本引导，30 秒装好即用</div>
+        </div>
+        <button class="btn btn-sm" onclick="closeScriptModal()">关闭</button>
+      </div>
+
+      <div id="scriptInstallStatusBox" class="step-card" style="margin-bottom:12px;">
+        正在检测当前浏览器是否已安装脚本...
+      </div>
+
+      <div class="step-card">
+        <strong>第 1 步：给浏览器装「篡改猴（Tampermonkey）」插件</strong><br/>
+        <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">
+          浏览器出于安全限制，网页无法自动安装脚本；每台新电脑只需在浏览器里装一次插件：
+        </div>
+        <div class="actions" style="margin-top:8px;flex-wrap:wrap;">
+          <a class="btn btn-sm" href="https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd" target="_blank" rel="noopener">Edge 商店安装（国内直连） ↗</a>
+          <a class="btn btn-sm" href="https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo" target="_blank" rel="noopener">Chrome 商店安装 ↗</a>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <strong>第 2 步：一键安装「悠悠贴纸枪雷达」脚本</strong><br/>
+        <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">
+          装好篡改猴后，点下面按钮会自动弹出安装页，点击 <strong>安装</strong> 即可（后续脚本更新会自动同步）：
+        </div>
+        <div class="actions" style="margin-top:8px;flex-wrap:wrap;">
+          <a class="btn btn-sm btn-primary" href="https://xgod.dpdns.org/userscript/youpin-sticker-radar.user.js" target="_blank" rel="noopener">🚀 一键安装油猴脚本 ↗</a>
+          <button type="button" class="btn btn-sm" onclick="copyScriptInstallUrl()">📋 复制脚本安装链接</button>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <strong>第 3 步：打开悠悠有品枪皮商品页即生效</strong><br/>
+        <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">
+          打开任意悠悠在售列表页，先点悠悠自带筛选的 <strong>「印花 → 有印花」</strong>，再在右下角悬浮条开启 <strong>「一键只看高价贴纸枪」</strong>（默认单张 ≥ ¥100），并可按 <strong>SP% 吃贴率 / 溢价最小</strong> 重排本页。
+        </div>
+      </div>
+
+      <div class="step-card" style="border-style:dashed;">
+        <strong>💡 换新电脑免重复安装小技巧</strong><br/>
+        <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6;">
+          • 在 <strong>Edge / Chrome 登录同一个浏览器账号</strong>并开启「扩展同步」，换电脑登录浏览器会自动同步篡改猴插件；<br/>
+          • 在篡改猴「设置 → 脚本同步」里开启云同步（OneDrive / Google Drive / WebDAV），脚本也会自动跟着同步过去。
+        </div>
       </div>
     </div>
   </div>
@@ -2308,6 +2363,40 @@
     function closeDetailModal() { document.getElementById('detailModal').classList.add('hidden'); }
     function openGuideModal() { document.getElementById('guideModal').classList.remove('hidden'); }
     function closeGuideModal() { document.getElementById('guideModal').classList.add('hidden'); }
+    function refreshScriptInstallStatus() {
+      const ver = document.documentElement.dataset.ypsrVersion || '';
+      const btn = document.getElementById('headerScriptBtn');
+      if (btn) {
+        btn.textContent = ver ? `🧩 贴纸雷达 (已装)` : '🧩 贴纸雷达脚本';
+      }
+      const box = document.getElementById('scriptInstallStatusBox');
+      if (!box) return;
+      if (ver) {
+        box.style.borderColor = 'rgba(16, 185, 129, 0.45)';
+        box.style.background = 'rgba(16, 185, 129, 0.10)';
+        box.innerHTML = `<strong>✅ 当前浏览器已安装「悠悠贴纸枪雷达」脚本（v${esc(ver)}）</strong><div class="muted" style="font-size:12px;margin-top:3px;">直接打开悠悠有品商品在售页即可在右下角看到贴纸雷达悬浮条。</div>`;
+      } else {
+        box.style.borderColor = 'rgba(245, 158, 11, 0.45)';
+        box.style.background = 'rgba(245, 158, 11, 0.08)';
+        box.innerHTML = `<strong>⚠️ 当前浏览器尚未检测到该脚本</strong><div class="muted" style="font-size:12px;margin-top:3px;">新设备或新浏览器不会自动安装脚本，请按下方第 1、2 步操作（约 30 秒）；若刚装完请刷新一下本页面。</div>`;
+      }
+    }
+    function openScriptModal() {
+      refreshScriptInstallStatus();
+      document.getElementById('scriptModal').classList.remove('hidden');
+    }
+    function closeScriptModal() { document.getElementById('scriptModal').classList.add('hidden'); }
+    function copyScriptInstallUrl() {
+      const url = 'https://xgod.dpdns.org/userscript/youpin-sticker-radar.user.js';
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).catch(() => {});
+        }
+      } catch (e) {}
+      showToast('📋 已复制脚本安装链接，发给新电脑直接打开即可一键安装！');
+    }
+    window.addEventListener('ypsr-ready', refreshScriptInstallStatus);
+    setTimeout(refreshScriptInstallStatus, 1200);
 
     function exportCurrentCSV() {
       const ranked = getFilteredTop50();
