@@ -807,6 +807,15 @@
     function isCloudAuthEnabled() {
       return Boolean(authConfig && authConfig.supabaseUrl && authConfig.supabaseAnonKey);
     }
+    function getSupabaseBaseUrl() {
+      // 部署在腾讯云 EdgeOne Pages 等国内可直连域名时，自动走同源边缘函数 /sb 代理 Supabase，彻底免梯子登录与读写自选
+      const host = (window.location && window.location.hostname) || '';
+      const proto = (window.location && window.location.protocol) || '';
+      if ((proto === 'https:' || proto === 'http:') && host && !host.endsWith('github.io') && host !== 'localhost' && host !== '127.0.0.1') {
+        return `${window.location.origin}/sb`;
+      }
+      return String(authConfig.supabaseUrl || '').replace(/\/$/, '');
+    }
     function isLoggedIn() {
       return isCloudAuthEnabled() && Boolean(sbSession && sbSession.access_token && sbSession.user && sbSession.user.id);
     }
@@ -845,7 +854,7 @@
       const nowSec = Math.floor(Date.now() / 1000);
       if (sbSession.expires_at && sbSession.expires_at - 90 > nowSec) return true;
       try {
-        const resp = await fetch(`${authConfig.supabaseUrl.replace(/\/$/, '')}/auth/v1/token?grant_type=refresh_token`, {
+        const resp = await fetch(`${getSupabaseBaseUrl()}/auth/v1/token?grant_type=refresh_token`, {
           method: 'POST',
           headers: sbHeaders(false),
           body: JSON.stringify({ refresh_token: sbSession.refresh_token })
@@ -939,7 +948,7 @@
       btn.textContent = authMode === 'login' ? '正在登录...' : '正在注册...';
 
       try {
-        const base = authConfig.supabaseUrl.replace(/\/$/, '');
+        const base = getSupabaseBaseUrl();
         const endpoint = authMode === 'login'
           ? `${base}/auth/v1/token?grant_type=password`
           : `${base}/auth/v1/signup`;
@@ -985,7 +994,7 @@
     async function logoutAccount() {
       if (isLoggedIn()) {
         try {
-          await fetch(`${authConfig.supabaseUrl.replace(/\/$/, '')}/auth/v1/logout`, {
+          await fetch(`${getSupabaseBaseUrl()}/auth/v1/logout`, {
             method: 'POST',
             headers: sbHeaders(true)
           });
@@ -998,7 +1007,7 @@
     }
     async function loadUserCloudWatchlist(showNotice = false) {
       if (!isCloudAuthEnabled()) return;
-      const base = authConfig.supabaseUrl.replace(/\/$/, '');
+      const base = getSupabaseBaseUrl();
       // 1. 拉取所有云端已同步的自选实时价格表（公开只读）
       try {
         const pResp = await fetch(`${base}/rest/v1/watched_prices?select=csqaq_id,item_json`, {
@@ -1055,7 +1064,7 @@
           openAuthModal('login');
           return;
         }
-        const base = authConfig.supabaseUrl.replace(/\/$/, '');
+        const base = getSupabaseBaseUrl();
         const baseBody = {
           user_id: sbSession.user.id,
           csqaq_id: csqaqId,
@@ -1125,7 +1134,7 @@
       if (isCloudAuthEnabled() && isLoggedIn()) {
         const ok = await ensureValidSession();
         if (!ok) { openAuthModal('login'); return; }
-        const base = authConfig.supabaseUrl.replace(/\/$/, '');
+        const base = getSupabaseBaseUrl();
         try {
           const resp = await fetch(`${base}/rest/v1/user_watchlists?user_id=eq.${encodeURIComponent(sbSession.user.id)}&csqaq_id=eq.${encodeURIComponent(cid)}`, {
             method: 'DELETE',
@@ -1155,7 +1164,7 @@
       if (isCloudAuthEnabled() && isLoggedIn()) {
         const ok = await ensureValidSession();
         if (!ok) { openAuthModal('login'); return false; }
-        const base = authConfig.supabaseUrl.replace(/\/$/, '');
+        const base = getSupabaseBaseUrl();
         const existing = (userWatchRows || []).find(r => String(r.csqaq_id) === cid);
         const targetChanged = !existing || Number(existing.sell_alert || 0) !== Number(sellAlert || 0);
         const basePatch = { cost, buy_alert: buyAlert, sell_alert: sellAlert, updated_at: new Date().toISOString() };
