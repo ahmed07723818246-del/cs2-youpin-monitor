@@ -1212,6 +1212,16 @@ def _get_supabase_admin_cfg() -> tuple[str, str]:
     return sb_url, sb_key
 
 
+def _sb_admin_headers(sb_key: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+    h = {"apikey": sb_key, "Content-Type": "application/json"}
+    # 新版 sb_secret_ 密钥不能放在 Authorization: Bearer（非 JWT），旧版 eyJ... service_role JWT 才需要 Bearer
+    if not sb_key.startswith("sb_secret_"):
+        h["Authorization"] = f"Bearer {sb_key}"
+    if extra:
+        h.update(extra)
+    return h
+
+
 def fetch_supabase_multiuser_watchlist(
     headers: dict[str, str],
     by_id: dict[str, dict[str, Any]],
@@ -1221,7 +1231,7 @@ def fetch_supabase_multiuser_watchlist(
     sb_url, sb_key = _get_supabase_admin_cfg()
     if not sb_url or not sb_key:
         return []
-    sb_headers = {"apikey": sb_key, "Authorization": f"Bearer {sb_key}", "Content-Type": "application/json"}
+    sb_headers = _sb_admin_headers(sb_key)
     try:
         _, raw = http_get_json(f"{sb_url}/rest/v1/user_watchlists?select=csqaq_id", headers=sb_headers, timeout=20)
         rows = json.loads(raw)
@@ -1262,12 +1272,7 @@ def upsert_supabase_watched_prices(items: list[dict[str, Any]]) -> None:
     sb_url, sb_key = _get_supabase_admin_cfg()
     if not sb_url or not sb_key:
         return
-    sb_headers = {
-        "apikey": sb_key,
-        "Authorization": f"Bearer {sb_key}",
-        "Content-Type": "application/json",
-        "Prefer": "resolution=merge-duplicates",
-    }
+    sb_headers = _sb_admin_headers(sb_key, {"Prefer": "resolution=merge-duplicates"})
     now_iso = now_bj().isoformat()
     payload = [
         {"csqaq_id": str(it["csqaqId"]), "item_json": it, "updated_at": now_iso}
