@@ -1320,8 +1320,40 @@
     function showToast(msg) { document.getElementById('toastMsg').textContent = msg; document.getElementById('toastBar').classList.remove('hidden'); }
     function hideToast() { document.getElementById('toastBar').classList.add('hidden'); }
 
-    function buildYoupinSearchUrl(name) {
-      return `https://www.youpin898.com/market/goods-list?listType=10&gameId=730&keyWords=${encodeURIComponent(name)}`;
+    function resolveYoupinTemplateId(item) {
+      if (!item || typeof item !== 'object') return '';
+      if (item.yyypId && Number(item.yyypId) > 0) return String(item.yyypId);
+      const cid = String(item.csqaqId || String(item.id || '').replace(/^csqaq_/, '') || '').trim();
+      if (cid && Array.isArray(catalogList) && catalogList.length) {
+        const hit = catalogList.find(r => String(r.id) === cid && r.y && Number(r.y) > 0);
+        if (hit) return String(hit.y);
+      }
+      return '';
+    }
+    function buildYoupinSearchUrl(itemOrName) {
+      const tid = resolveYoupinTemplateId(itemOrName);
+      if (tid) {
+        return `https://www.youpin898.com/market/goods-list?listType=10&templateId=${encodeURIComponent(tid)}&gameId=730`;
+      }
+      return 'https://www.youpin898.com/market';
+    }
+    function handleYoupinOpenClick(el) {
+      if (!el || el.dataset.direct === '1') return;
+      const name = el.dataset.name || '';
+      if (!name) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(name).catch(() => {});
+        }
+      } catch (e) {}
+      showToast(`📋 已自动复制「${name}」，打开悠悠有品后在搜索框直接粘贴即可查看（云端同步后将支持一键直达商品页）`);
+    }
+    function buildYoupinLinkHtml(item, directText, fallbackText) {
+      const tid = resolveYoupinTemplateId(item);
+      const url = buildYoupinSearchUrl(item);
+      const name = (item && item.name) ? String(item.name) : '';
+      const label = tid ? directText : fallbackText;
+      return `<a class="btn btn-sm" href="${url}" target="_blank" rel="noopener" data-direct="${tid ? '1' : '0'}" data-name="${esc(name)}" onclick="handleYoupinOpenClick(this)">${label}</a>`;
     }
     function buildCsqaqUrl(item) {
       if (item.csqaqId && String(item.id || '').startsWith('csqaq_')) {
@@ -1411,7 +1443,9 @@
       const v = cloudData.verification || {};
       const isLive = cloudData.mode === 'live' && cloudData.verified;
       const logs = Array.isArray(cloudData.syncLogs) ? cloudData.syncLogs : [];
-      const samples = (cloudData.market || []).slice(0, 3);
+      const allMkt = cloudData.market || [];
+      const withYyyp = allMkt.filter(x => resolveYoupinTemplateId(x));
+      const samples = (withYyyp.length >= 3 ? withYyyp : allMkt).slice(0, 3);
 
       const sampleRows = samples.map(item => {
         const st = getStats(item);
@@ -1420,7 +1454,7 @@
             <td><strong>${esc(item.name)}</strong> <span class="muted">(${esc(item.wear)})</span></td>
             <td class="text-right tabular" style="font-weight:700;">${fmtMoney(st.latest.youpinSell)}</td>
             <td class="text-right">
-              <a class="btn btn-sm" href="${buildYoupinSearchUrl(item.name)}" target="_blank" rel="noopener">去悠悠有品核对 ↗</a>
+              ${buildYoupinLinkHtml(item, '直达悠悠商品页 ↗', '去悠悠搜索（自动复制） ↗')}
               <a class="btn btn-sm" href="${buildCsqaqUrl(item)}" target="_blank" rel="noopener">CSQAQ ↗</a>
             </td>
           </tr>
@@ -2260,7 +2294,7 @@
         </div>
         ${buildDetailChart(item.history)}
         <div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
-          <a class="btn btn-sm" href="${buildYoupinSearchUrl(item.name)}" target="_blank" rel="noopener">去悠悠有品官网核对实价 ↗</a>
+          ${buildYoupinLinkHtml(item, '直达悠悠有品商品页核对 ↗', '去悠悠有品搜索（自动复制名称） ↗')}
           <a class="btn btn-sm" href="${buildCsqaqUrl(item)}" target="_blank" rel="noopener">去 CSQAQ 查看行情 ↗</a>
         </div>
       `;

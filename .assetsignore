@@ -13,3 +13,4 @@ supabase
 edge-functions
 functions
 data/volume_cache.json
+data/yyyp_id_map.json

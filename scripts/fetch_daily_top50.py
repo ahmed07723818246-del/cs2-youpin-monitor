@@ -88,11 +88,13 @@ LATEST_FILE = DATA_DIR / "latest.json"
 WATCHLIST_FILE = DATA_DIR / "watchlist.json"
 CATALOG_FILE = DATA_DIR / "catalog.json"
 VOLUME_CACHE_FILE = DATA_DIR / "volume_cache.json"
+YYYP_ID_MAP_FILE = DATA_DIR / "yyyp_id_map.json"
 
 MIN_PRICE = float(os.getenv("MIN_PRICE", "5"))
 MIN_SELL_NUM = int(os.getenv("MIN_SELL_NUM", "10"))
 MAX_CHART_VOL_FETCH = int(os.getenv("MAX_CHART_VOL_FETCH", "80"))
 MAX_CHART_SECONDS = int(os.getenv("MAX_CHART_SECONDS", "120"))
+MAX_YYYP_ID_FETCH = int(os.getenv("MAX_YYYP_ID_FETCH", "180"))
 MAX_HISTORY_DAYS = 30
 
 # 北京时间 UTC+8
@@ -604,12 +606,17 @@ def normalize_csqaq_item(
     if len(history) >= 2 and history[-2]["date"] == y_str:
         history[-2]["youpinSell"] = prev_sell
 
+    yyyp_id = _safe_int_val(g.get("yyyp_id"))
+    if not yyyp_id and prev_item:
+        yyyp_id = _safe_int_val(prev_item.get("yyypId"))
+
     return {
         "id": item_id,
         "name": name,
         "wear": wear or "无涂装",
         "hashName": hash_name,
         "csqaqId": gid,
+        "yyypId": yyyp_id if yyyp_id and yyyp_id > 0 else None,
         "category": cat,
         "weapon": weapon,
         "stattrak": stattrak,
@@ -990,6 +997,170 @@ def enrich_7d_volumes(
     return exact_count, est_count
 
 
+def load_yyyp_id_map() -> dict[str, int]:
+    """读取持久化缓存 data/yyyp_id_map.json（CSQAQ ID -> 悠悠有品真实 templateId，永久有效）。"""
+    out: dict[str, int] = {}
+    if YYYP_ID_MAP_FILE.exists():
+        try:
+            raw = json.loads(YYYP_ID_MAP_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    iv = _safe_int_val(v)
+                    if k and iv and iv > 0:
+                        out[str(k)] = iv
+        except Exception:
+            pass
+    return out
+
+
+def save_yyyp_id_map(mp: dict[str, int]) -> None:
+    YYYP_ID_MAP_FILE.write_text(
+        json.dumps(mp, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+        encoding="utf-8",
+    )
+
+
+def enrich_yyyp_ids(
+    headers: dict[str, str],
+    records: list[dict[str, Any]],
+    watchlist_items: list[dict[str, Any]],
+    max_single_fetch: int = MAX_YYYP_ID_FETCH,
+) -> tuple[int, int]:
+    """为饰品回填悠悠有品真实 templateId（yyyp_id），让前端能一键直达悠悠官网对应商品页。"""
+    id_map = load_yyyp_id_map()
+    all_items = records + watchlist_items
+
+    # 先回收已存在的 yyypId（例如由 fetch_csqaq_single_good 拉回的自选饰品）
+    for it in all_items:
+        cid = str(it.get("csqaqId") or "").strip()
+        yid = _safe_int_val(it.get("yyypId"))
+        if cid and yid and yid > 0:
+            id_map[cid] = yid
+
+    # 1. 尝试利用 CSQAQ /api/v1/info/exchange_detail 批量接口快速收割一批 yyyp_id（每次只需 ~1 秒）
+    bulk_added = 0
+    for page_idx in range(1, 7):
+        try:
+            time.sleep(1.1)
+            _, raw_text = http_post_json(
+                "https://api.csqaq.com/api/v1/info/exchange_detail",
+                headers=headers,
+                payload={
+                    "page_index": page_idx,
+                    "res": 0,
+                    "platforms": "BUFF-YYYP",
+                    "sort_by": 0,
+                    "min_price": 1,
+                    "max_price": 500000,
+                    "turnover": 1,
+                },
+                timeout=20,
+            )
+            payload = json.loads(raw_text)
+            if payload.get("code") != 200:
+                break
+            rows = payload.get("data")
+            if not isinstance(rows, list) or not rows:
+                break
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                cid = str(row.get("id") or "").strip()
+                yid = _safe_int_val(row.get("yyyp_id"))
+                if cid and yid and yid > 0 and cid not in id_map:
+                    id_map[cid] = yid
+                    bulk_added += 1
+        except Exception as exc:
+            print(f"[CSQAQ] exchange_detail 批量收割第 {page_idx} 页跳过: {exc}")
+            break
+
+    # 2. 按优先级队列，对尚未缓存 yyyp_id 的高优先级饰品逐个查 /api/v1/info/good（永久缓存，查一次终身受用）
+    priority_cids: list[str] = []
+    seen_q: set[str] = set()
+
+    def _enqueue(items_seq: list[dict[str, Any]]) -> None:
+        for it in items_seq:
+            cid = str(it.get("csqaqId") or "").strip()
+            if cid and cid not in id_map and cid not in seen_q:
+                seen_q.add(cid)
+                priority_cids.append(cid)
+
+    # 优先级 1：所有用户自选监控饰品（100% 优先直达）
+    _enqueue(watchlist_items)
+
+    # 优先级 2：全市场涨幅 Top 60 + 跌幅 Top 60（含“过滤疑似虚标”后的 Top 60）
+    clean_records = [r for r in records if not is_fake_ask_item(r)]
+    _enqueue(sorted(clean_records, key=_item_daily_pct, reverse=True)[:60])
+    _enqueue(sorted(clean_records, key=_item_daily_pct)[:60])
+    _enqueue(sorted(records, key=_item_daily_pct, reverse=True)[:60])
+    _enqueue(sorted(records, key=_item_daily_pct)[:60])
+
+    # 优先级 3：8 大品类各自涨跌前排轮询补齐，几轮自动更新后即可覆盖全池
+    cats = ["刀具", "手套", "步枪", "狙击枪", "手枪", "微冲/霰弹", "印花/箱子", "探员"]
+    cat_buckets: list[list[dict[str, Any]]] = []
+    for c in cats:
+        sub = [r for r in clean_records if r.get("category") == c]
+        if not sub:
+            sub = [r for r in records if r.get("category") == c]
+        top_g = sorted(sub, key=_item_daily_pct, reverse=True)[:50]
+        top_l = sorted(sub, key=_item_daily_pct)[:50]
+        merged_c: list[dict[str, Any]] = []
+        for idx_i in range(max(len(top_g), len(top_l))):
+            if idx_i < len(top_g):
+                merged_c.append(top_g[idx_i])
+            if idx_i < len(top_l):
+                merged_c.append(top_l[idx_i])
+        cat_buckets.append(merged_c)
+    max_bucket_len = max((len(b) for b in cat_buckets), default=0)
+    for idx_i in range(max_bucket_len):
+        for b in cat_buckets:
+            if idx_i < len(b):
+                _enqueue([b[idx_i]])
+
+    single_added = 0
+    consecutive_errors = 0
+    start_ts = time.monotonic()
+    for cid in priority_cids[:max_single_fetch]:
+        if time.monotonic() - start_ts > 220:
+            break
+        try:
+            time.sleep(1.05)
+            url = f"https://api.csqaq.com/api/v1/info/good?id={urllib.request.quote(cid)}"
+            _, raw_text = http_get_json(url, headers=headers, timeout=20)
+            payload = json.loads(raw_text)
+            if payload.get("code") != 200:
+                consecutive_errors += 1
+                if consecutive_errors >= 4:
+                    print(f"[CSQAQ] yyyp_id 单品补齐连续异常，提前结束本轮: {raw_text[:120]}")
+                    break
+                continue
+            info = (payload.get("data") or {}).get("goods_info") or payload.get("data")
+            if isinstance(info, dict):
+                yid = _safe_int_val(info.get("yyyp_id"))
+                if yid and yid > 0:
+                    id_map[cid] = yid
+                    single_added += 1
+            consecutive_errors = 0
+        except Exception as exc:
+            consecutive_errors += 1
+            if consecutive_errors >= 4:
+                print(f"[CSQAQ] yyyp_id 单品补齐网络异常，提前结束本轮: {exc}")
+                break
+
+    save_yyyp_id_map(id_map)
+
+    # 回填到内存中的所有饰品对象
+    covered = 0
+    for it in all_items:
+        cid = str(it.get("csqaqId") or "").strip()
+        if cid and cid in id_map:
+            it["yyypId"] = id_map[cid]
+            covered += 1
+
+    print(f"[CSQAQ] 悠悠有品商品直达 ID(yyyp_id) 同步完成：本轮批量+{bulk_added} / 单品+{single_added} | 缓存总计={len(id_map)} | 当前池已覆盖={covered}/{len(all_items)}")
+    return covered, len(id_map)
+
+
 def fetch_csqaq_single_good(
     headers: dict[str, str],
     csqaq_id: str,
@@ -1084,12 +1255,15 @@ def update_searchable_catalog(records: list[dict[str, Any]], watchlist_items: li
         except Exception:
             pass
 
+    yyyp_map = load_yyyp_id_map()
     for r in records + watchlist_items:
         cid = str(r.get("csqaqId") or "")
         if not cid:
             continue
         latest_price = r["history"][-1]["youpinSell"] if r.get("history") else 0
-        existing_map[cid] = {
+        old_entry = existing_map.get(cid) or {}
+        yid = _safe_int_val(r.get("yyypId")) or yyyp_map.get(cid) or _safe_int_val(old_entry.get("y"))
+        entry = {
             "id": cid,
             "n": r["name"],
             "w": r.get("wear", ""),
@@ -1097,6 +1271,14 @@ def update_searchable_catalog(records: list[dict[str, Any]], watchlist_items: li
             "s": r.get("stattrak", "normal"),
             "p": latest_price,
         }
+        if yid and yid > 0:
+            entry["y"] = yid
+        existing_map[cid] = entry
+
+    # 给词典里尚未写入 y 的历史条目也同步补上已缓存的 yyyp_id
+    for cid, entry in existing_map.items():
+        if not entry.get("y") and cid in yyyp_map:
+            entry["y"] = yyyp_map[cid]
 
     catalog_list = sorted(existing_map.values(), key=lambda x: x.get("p", 0), reverse=True)
     CATALOG_FILE.write_text(json.dumps(catalog_list, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -1202,6 +1384,9 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     # 4. 全品类 Steam 成交量扫榜回填（用于近7天成交量展示与防虚标筛选）
     exact_vol_cnt, est_vol_cnt = enrich_7d_volumes(headers, raw_records, cloud_watchlist + sb_watched_items)
 
+    # 4.2 回填悠悠有品真实 templateId（yyyp_id），确保自选监控与涨跌 Top 50 能一键直达悠悠官网对应商品页
+    yyyp_covered, yyyp_total = enrich_yyyp_ids(headers, raw_records, cloud_watchlist + sb_watched_items)
+
     # 4.5 若已配置 Supabase，把所有注册用户关注的饰品最新实价写回 public.watched_prices，并检查是否触发「预期出售价」邮件提醒
     upsert_supabase_watched_prices(sb_watched_items)
     check_and_send_target_sell_emails(raw_records + sb_watched_items)
@@ -1217,7 +1402,7 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
         st_counts[r["stattrak"]] = st_counts.get(r["stattrak"], 0) + 1
 
     scope_desc = f"全市场深度扫描 {len(raw_records)} 件（精选入库 {len(records)} 件）· 8大品类区分普通/暗金 + 过滤虚标与成交量筛选满 50 保底"
-    print(f"[CSQAQ] 深度抓取完成：扫描 {len(raw_records)} 件 -> 入库 {len(records)} 件 | 分类={cat_counts} | 计数器={st_counts} | 成交量(累计={exact_vol_cnt}/24h估算={est_vol_cnt}) | 多用户自选={len(sb_watched_items)} | 词典总计={catalog_total}")
+    print(f"[CSQAQ] 深度抓取完成：扫描 {len(raw_records)} 件 -> 入库 {len(records)} 件 | 分类={cat_counts} | 计数器={st_counts} | 成交量(累计={exact_vol_cnt}/24h估算={est_vol_cnt}) | 悠悠直达ID(池={yyyp_covered}/总缓存={yyyp_total}) | 多用户自选={len(sb_watched_items)} | 词典总计={catalog_total}")
     return records, cloud_watchlist, len(raw_records), scope_desc
 
 
