@@ -1172,16 +1172,20 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
         if norm:
             by_id[item_id] = norm
 
-    # 3. 同步拉取用户云端自选清单 data/watchlist.json 中的全部自定义饰品（支持不在 Top 50 里的任意饰品！）
+    # 3. 同步拉取本地 watchlist.json 与 Supabase 多用户云端自选清单中的自定义饰品（支持不在 Top 50 里的任意饰品！）
     cloud_watchlist = fetch_cloud_watchlist(headers, by_id, existing_by_id)
+    sb_watched_items = fetch_supabase_multiuser_watchlist(headers, by_id, existing_by_id)
 
     raw_records = list(by_id.values())
 
     # 4. 全品类 Steam 成交量扫榜回填（用于近7天成交量展示与防虚标筛选）
-    exact_vol_cnt, est_vol_cnt = enrich_7d_volumes(headers, raw_records, cloud_watchlist)
+    exact_vol_cnt, est_vol_cnt = enrich_7d_volumes(headers, raw_records, cloud_watchlist + sb_watched_items)
+
+    # 4.5 若已配置 Supabase，把所有注册用户关注的饰品最新实价写回 public.watched_prices
+    upsert_supabase_watched_prices(sb_watched_items)
 
     # 5. 先把全部扫描到的数千件真实饰品录入本地搜索词典 data/catalog.json，再执行多筛选满50保底裁剪
-    catalog_total = update_searchable_catalog(raw_records, cloud_watchlist)
+    catalog_total = update_searchable_catalog(raw_records, cloud_watchlist + sb_watched_items)
     records = prune_market_pool(raw_records)
 
     cat_counts: dict[str, int] = {}
@@ -1191,8 +1195,92 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
         st_counts[r["stattrak"]] = st_counts.get(r["stattrak"], 0) + 1
 
     scope_desc = f"全市场深度扫描 {len(raw_records)} 件（精选入库 {len(records)} 件）· 8大品类区分普通/暗金 + 过滤虚标与成交量筛选满 50 保底"
-    print(f"[CSQAQ] 深度抓取完成：扫描 {len(raw_records)} 件 -> 入库 {len(records)} 件 | 分类={cat_counts} | 计数器={st_counts} | 成交量(累计={exact_vol_cnt}/24h估算={est_vol_cnt}) | 词典总计={catalog_total}")
+    print(f"[CSQAQ] 深度抓取完成：扫描 {len(raw_records)} 件 -> 入库 {len(records)} 件 | 分类={cat_counts} | 计数器={st_counts} | 成交量(累计={exact_vol_cnt}/24h估算={est_vol_cnt}) | 多用户自选={len(sb_watched_items)} | 词典总计={catalog_total}")
     return records, cloud_watchlist, len(raw_records), scope_desc
+
+
+def _get_supabase_admin_cfg() -> tuple[str, str]:
+    sb_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    sb_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not sb_url:
+        cfg_file = DATA_DIR / "auth_config.json"
+        if cfg_file.exists():
+            try:
+                sb_url = str(json.loads(cfg_file.read_text(encoding="utf-8")).get("supabaseUrl") or "").strip().rstrip("/")
+            except Exception:
+                pass
+    return sb_url, sb_key
+
+
+def fetch_supabase_multiuser_watchlist(
+    headers: dict[str, str],
+    by_id: dict[str, dict[str, Any]],
+    existing_by_id: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """读取 Supabase user_watchlists 中所有注册用户关注的去重饰品 ID，并拉取不在今日池中的最新悠悠实价。"""
+    sb_url, sb_key = _get_supabase_admin_cfg()
+    if not sb_url or not sb_key:
+        return []
+    sb_headers = {"apikey": sb_key, "Authorization": f"Bearer {sb_key}", "Content-Type": "application/json"}
+    try:
+        _, raw = http_get_json(f"{sb_url}/rest/v1/user_watchlists?select=csqaq_id", headers=sb_headers, timeout=20)
+        rows = json.loads(raw)
+        cids = sorted({str(r.get("csqaq_id") or "").strip() for r in rows if isinstance(r, dict) and r.get("csqaq_id")})
+    except Exception as exc:
+        print(f"[Supabase] 读取多用户自选清单异常（跳过）: {exc}")
+        return []
+
+    if not cids:
+        return []
+    print(f"[Supabase] 发现所有注册用户共关注 {len(cids)} 件去重饰品，开始同步最新悠悠实价...")
+    out: list[dict[str, Any]] = []
+    extra_fetched = 0
+    for cid in cids:
+        item_id = f"csqaq_{cid}"
+        if item_id in by_id:
+            out.append(dict(by_id[item_id]))
+            continue
+        if extra_fetched >= 80:
+            if item_id in existing_by_id:
+                out.append(dict(existing_by_id[item_id]))
+            continue
+        try:
+            fetched = fetch_csqaq_single_good(headers, cid, existing_by_id)
+            if fetched:
+                out.append(fetched)
+                extra_fetched += 1
+        except Exception as exc:
+            print(f"[Supabase] 单品 id={cid} 拉取失败: {exc}")
+    print(f"[Supabase] 多用户自选实价拉取完成：命中池内 {len(out) - extra_fetched} 件 + 单独实时拉取 {extra_fetched} 件")
+    return out
+
+
+def upsert_supabase_watched_prices(items: list[dict[str, Any]]) -> None:
+    """将多用户自选饰品的最新行情写回 Supabase public.watched_prices，供所有登录用户秒开查看。"""
+    if not items:
+        return
+    sb_url, sb_key = _get_supabase_admin_cfg()
+    if not sb_url or not sb_key:
+        return
+    sb_headers = {
+        "apikey": sb_key,
+        "Authorization": f"Bearer {sb_key}",
+        "Content-Type": "application/json",
+        "Prefer": "resolution=merge-duplicates",
+    }
+    now_iso = now_bj().isoformat()
+    payload = [
+        {"csqaq_id": str(it["csqaqId"]), "item_json": it, "updated_at": now_iso}
+        for it in items
+        if it.get("csqaqId")
+    ]
+    for i in range(0, len(payload), 100):
+        chunk = payload[i : i + 100]
+        try:
+            http_post_json(f"{sb_url}/rest/v1/watched_prices?on_conflict=csqaq_id", headers=sb_headers, payload=chunk, timeout=25)
+        except Exception as exc:
+            print(f"[Supabase] 写回 watched_prices 第 {i // 100 + 1} 批失败: {exc}")
+    print(f"[Supabase] 已将 {len(payload)} 件多用户自选实时行情写回 watched_prices")
 
 
 def fetch_steamdt_real(api_key: str, existing_market: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
