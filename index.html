@@ -158,10 +158,12 @@
     .trust-v { font-weight: 600; color: var(--text); }
 
     .notice-bar {
+      position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 999;
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; padding: 10px 14px; border-radius: 10px;
-      background: var(--card); border: 1px solid var(--border);
-      margin-bottom: 16px; font-size: 12px; color: var(--muted);
+      gap: 10px; padding: 11px 16px; border-radius: 12px;
+      background: var(--card); border: 1px solid var(--primary);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+      max-width: min(92vw, 640px); font-size: 13px; color: var(--text);
     }
 
     .main-nav {
@@ -1014,9 +1016,16 @@
             });
             if (wResp.ok) {
               userWatchRows = await wResp.json();
-            } else if (wResp.status === 401) {
-              saveSbSession(null);
-              userWatchRows = [];
+            } else {
+              let errData = {};
+              try { errData = await wResp.json(); } catch (e) {}
+              const isPermErr = errData.code === '42501' || String(errData.message || '').includes('permission denied');
+              if (isPermErr) {
+                showToast('⚠️ 云端自选表尚未执行 4 行 GRANT 授权（错误 42501）：请先在 Supabase SQL Editor 跑完那 4 行 grant 语句再刷新！');
+              } else if (wResp.status === 401) {
+                saveSbSession(null);
+                userWatchRows = [];
+              }
             }
           } catch (e) {}
         }
@@ -1058,7 +1067,14 @@
             headers: { ...sbHeaders(true), Prefer: 'resolution=merge-duplicates,return=representation' },
             body: JSON.stringify(body)
           });
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          if (!resp.ok) {
+            let errData = {};
+            try { errData = await resp.json(); } catch (e) {}
+            if (errData.code === '42501' || String(errData.message || '').includes('permission denied')) {
+              throw new Error('数据库表未授权 (42501)：请先在 Supabase SQL Editor 运行 4 行 grant 授权语句');
+            }
+            throw new Error(errData.message || `HTTP ${resp.status}`);
+          }
           const saved = await resp.json();
           const row = Array.isArray(saved) ? saved[0] : saved;
           userWatchRows = [row, ...userWatchRows.filter(x => String(x.csqaq_id) !== csqaqId)];
