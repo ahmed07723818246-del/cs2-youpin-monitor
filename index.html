@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>悠悠有品 CS2 饰品行情监测 · 每2小时更新 · 涨跌幅 Top 50</title>
   <meta name="description" content="每2小时自动监测悠悠有品 CS2 饰品价格变化，专门检索涨幅前50与跌幅前50饰品榜单，内置数据真实性校验看板、原站一键比对与历史走势图。" />
   <style>
@@ -328,6 +331,7 @@
       </div>
 
       <div class="actions">
+        <button id="headerRefreshBtn" class="btn btn-primary" onclick="reloadCloudData(true, true)" title="强制绕过浏览器与CDN缓存，立即拉取云端最新行情">🔄 刷新最新行情</button>
         <span id="accountActions" class="actions">
           <button class="btn btn-primary" onclick="openAuthModal('login')">👤 登录 / 注册</button>
         </span>
@@ -346,7 +350,7 @@
           <span id="trustSummaryText" style="font-size:13px;font-weight:500;">正在读取最新同步校验信息...</span>
         </div>
         <div class="actions">
-          <button class="btn btn-sm" onclick="reloadCloudData(true)">检查云端最新数据</button>
+          <button id="trustRefreshBtn" class="btn btn-sm" onclick="reloadCloudData(true, true)">🔄 强制刷新行情</button>
           <button class="btn btn-sm" onclick="openVerifyModal()">校验详情 / 原站比对</button>
           <button id="trustActionBtn" class="btn btn-sm btn-primary" onclick="openGuideModal()">去接入真实行情</button>
         </div>
@@ -2332,16 +2336,43 @@
       renderWatchlist();
     }
 
-    async function reloadCloudData(showNotice = false) {
+    let lastCloudCheckAt = 0;
+    let isCloudReloading = false;
+
+    function setRefreshButtonsLoading(loading) {
+      const hBtn = document.getElementById('headerRefreshBtn');
+      const tBtn = document.getElementById('trustRefreshBtn');
+      if (hBtn) {
+        hBtn.disabled = loading;
+        hBtn.textContent = loading ? '⏳ 刷新中...' : '🔄 刷新最新行情';
+      }
+      if (tBtn) {
+        tBtn.disabled = loading;
+        tBtn.textContent = loading ? '⏳ 正在拉取...' : '🔄 强制刷新行情';
+      }
+    }
+
+    async function reloadCloudData(showNotice = false, manual = false) {
+      if (isCloudReloading) return;
+      isCloudReloading = true;
+      if (manual) setRefreshButtonsLoading(true);
+      const prevUpdatedAt = (cloudData && cloudData.updatedAt) || '';
       try {
         const t0 = performance.now();
+        const bust = `_t=${Date.now()}&_r=${Math.random().toString(36).slice(2, 8)}`;
+        const noCacheOpts = {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+        };
         const [resp, cResp, aResp] = await Promise.all([
-          fetch(`./data/latest.json?t=${Date.now()}`, { cache: 'no-store' }),
-          fetch(`./data/catalog.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null),
-          fetch(`./data/auth_config.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null),
+          fetch(`./data/latest.json?${bust}`, noCacheOpts),
+          fetch(`./data/catalog.json?${bust}`, noCacheOpts).catch(() => null),
+          fetch(`./data/auth_config.json?${bust}`, noCacheOpts).catch(() => null),
         ]);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        cloudData = await resp.json();
+        const freshData = await resp.json();
+        cloudData = freshData;
+        lastCloudCheckAt = Date.now();
         if (cResp && cResp.ok) {
           try { catalogList = await cResp.json(); } catch (e) {}
         }
@@ -2361,17 +2392,46 @@
         if (isCloudAuthEnabled()) {
           await loadUserCloudWatchlist(false);
         }
+        const isNewer = Boolean(prevUpdatedAt && cloudData.updatedAt && cloudData.updatedAt !== prevUpdatedAt);
+        const ms = Math.round(performance.now() - t0);
         if (showNotice) {
-          const ms = Math.round(performance.now() - t0);
-          showToast(`已拉取云端最新快照（耗时 ${ms}ms）· 当前状态：${cloudData.verified ? '✅ 真实悠悠有品行情' : '⚠️ 模拟演示数据'}`);
+          if (isNewer) {
+            showToast(`🎉 已拉取到最新行情！更新时间：${cloudData.updatedAt}（耗时 ${ms}ms）`);
+          } else {
+            showToast(`✅ 已绕过缓存重新拉取，当前已是云端最新快照（${cloudData.updatedAt || '--'} · 耗时 ${ms}ms）`);
+          }
+        } else if (isNewer) {
+          showToast(`🔄 检测到云端有新行情，已自动刷新至 ${cloudData.updatedAt}`);
         }
       } catch (err) {
-        document.getElementById('top50Body').innerHTML = `<tr><td colspan="10" class="text-center muted" style="padding:36px;">加载数据失败：${esc(err.message)}</td></tr>`;
+        if (manual) {
+          showToast(`刷新失败：${err.message}，请稍后再试`);
+        } else {
+          document.getElementById('top50Body').innerHTML = `<tr><td colspan="10" class="text-center muted" style="padding:36px;">加载数据失败：${esc(err.message)}</td></tr>`;
+        }
+      } finally {
+        isCloudReloading = false;
+        if (manual) setRefreshButtonsLoading(false);
       }
     }
 
+    // 解决手机/电脑浏览器后台恢复或 bfcache 导致看到旧行情的问题
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) reloadCloudData(false, false);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastCloudCheckAt > 120 * 1000) {
+        reloadCloudData(false, false);
+      }
+    });
+    setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        reloadCloudData(false, false);
+      }
+    }, 5 * 60 * 1000);
+
     applyPrefs();
-    reloadCloudData(false);
+    reloadCloudData(false, false);
     setInterval(updateCountdown, 1000);
   </script>
 </body>
