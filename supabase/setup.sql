@@ -69,8 +69,9 @@ create policy "Anyone can read watched prices"
   on public.watched_prices for select
   using (true);
 
--- 3. 显式授权（新版 Supabase 需显式授予 authenticated / anon 角色表级权限，实际读写仍由上方 RLS 严格限制仅本人可见）
-grant usage on schema public to anon, authenticated;
-grant select, insert, update, delete on public.user_watchlists to authenticated;
-grant usage, select on all sequences in schema public to authenticated;
+-- 3. 显式授权（新版 Supabase 需显式授予 authenticated / anon / service_role 角色表级权限，用户读写仍由上方 RLS 严格限制仅本人可见）
+grant usage on schema public to anon, authenticated, service_role;
+grant select, insert, update, delete on public.user_watchlists to authenticated, service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
 grant select on public.watched_prices to anon, authenticated;
+grant select, insert, update, delete on public.watched_prices to service_role;
