@@ -1495,7 +1495,7 @@ def check_and_send_target_sell_emails(all_items: list[dict[str, Any]]) -> None:
         print(f"[Email] 检测到 {total_hits} 条饰品已达预期出售价，但 GitHub Secrets 尚未配置 SMTP_USER/SMTP_PASS（或 RESEND_API_KEY），跳过发信。")
         return
 
-    site_url = "https://ahmed07723818246-del.github.io/cs2-youpin-monitor/"
+    site_url = os.environ.get("SITE_URL", "").strip() or "https://xgod.dpdns.org/"
     sent_users = 0
     for to_email, hits in grouped_hits.items():
         first_name = hits[0]["item"]["name"]
