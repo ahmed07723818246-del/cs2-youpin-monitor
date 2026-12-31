@@ -460,13 +460,14 @@ def fetch_csqaq_rank_batch(
     headers: dict[str, str],
     sort_key: str,
     pages: int = 1,
+    page_size: int = 300,
     min_price: float = 5,
     min_sell_num: int = 10,
     type_filter: list[str] | None = None,
     quality_filter: list[str] | None = None,
     label: str = "全部",
 ) -> tuple[str, list[dict[str, Any]]]:
-    """按 CSQAQ 官方全市场、指定品类及计数器类别排序键拉取前 pages*50 条真实排行数据。"""
+    """按 CSQAQ 官方全市场、指定品类及计数器类别排序键拉取前 pages*page_size 条真实排行数据。"""
     url = "https://api.csqaq.com/api/v1/info/get_rank_list"
     rows_out: list[dict[str, Any]] = []
     matched_msg = ""
@@ -489,11 +490,11 @@ def fetch_csqaq_rank_batch(
                 headers=headers,
                 payload={
                     "page_index": page,
-                    "page_size": 50,
+                    "page_size": page_size,
                     "show_recently_price": False,
                     "filter": flt,
                 },
-                timeout=25,
+                timeout=35,
             )
             payload = json.loads(raw_text)
             msg = str(payload.get("msg") or "")
@@ -683,17 +684,20 @@ def fetch_csqaq_7d_volume_chart(
 
 
 def fetch_csqaq_daily_volume_map(headers: dict[str, str]) -> tuple[dict[str, int], bool]:
-    """用 get_rank_list (page_size=500) 按 Steam 日成交量倒序分类+全网扫榜，覆盖刀/手套/探员与高价活跃饰品。"""
+    """用 get_rank_list (page_size=500) 按 Steam 日成交量倒序分类+全网扫榜，覆盖全部武器大类与活跃饰品至日成交=1。"""
     url = "https://api.csqaq.com/api/v1/info/get_rank_list"
     vol_map: dict[str, int] = {}
     reached_low = False
 
-    # 分类精准扫榜（避免 0.05 元垃圾箱子/贴纸挤占分页）+ 过滤低价后的全网扫榜
     sweep_plans: list[tuple[str, dict[str, Any], int]] = [
         ("刀具成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_匕首"], "价格最低价": 100, "在售最少": 3}, 4),
         ("手套成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_手套"], "价格最低价": 100, "在售最少": 3}, 2),
+        ("步枪成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["AK-47", "M4A1 消音版", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔AR"], "价格最低价": 5, "在售最少": 3}, 5),
+        ("狙击枪成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["AWP", "SSG 08", "SCAR-20", "G3SG1"], "价格最低价": 5, "在售最少": 3}, 3),
+        ("手枪成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_手枪"], "价格最低价": 5, "在售最少": 3}, 5),
+        ("微冲霰弹成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_微型冲锋枪", "XM1014", "MAG-7", "截短霰弹枪", "新星", "M249", "内格夫"], "价格最低价": 5, "在售最少": 3}, 5),
         ("探员成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_探员"], "价格最低价": 5}, 1),
-        ("全网5元以上成交榜", {"排序": ["成交量_Steam日成交量"], "价格最低价": 5, "在售最少": 3}, 12),
+        ("全网5元以上成交榜", {"排序": ["成交量_Steam日成交量"], "价格最低价": 5, "在售最少": 3}, 8),
     ]
 
     for plan_name, flt, max_pages in sweep_plans:
@@ -711,7 +715,7 @@ def fetch_csqaq_daily_volume_map(headers: dict[str, str]) -> tuple[dict[str, int
                         "show_recently_price": False,
                         "filter": flt,
                     },
-                    timeout=30,
+                    timeout=35,
                 )
                 payload = json.loads(raw_text)
                 msg = str(payload.get("msg") or "").strip()
@@ -745,7 +749,7 @@ def fetch_csqaq_daily_volume_map(headers: dict[str, str]) -> tuple[dict[str, int
                     print(f"[CSQAQ] [{plan_name}] 第1页: msg={msg} | 返回={len(rows)}条 | 头部成交={sample_vals}")
                     if not sample_vals:
                         break
-                if len(rows) < 500 or (page_min is not None and page_min <= 1):
+                if len(rows) < 500 or (page_min is not None and page_min <= 0):
                     if plan_name == "全网5元以上成交榜":
                         reached_low = True
                     break
@@ -754,7 +758,7 @@ def fetch_csqaq_daily_volume_map(headers: dict[str, str]) -> tuple[dict[str, int
                 break
         print(f"[CSQAQ] [{plan_name}] 扫描完毕：命中 {plan_count} 条 | 最低成交={plan_min}")
 
-    print(f"[CSQAQ] Steam成交量全网扫榜完成：去重覆盖 {len(vol_map)} 件活跃饰品 (触底={reached_low})")
+    print(f"[CSQAQ] Steam成交量全品类扫榜完成：去重覆盖 {len(vol_map)} 件活跃饰品 (触底={reached_low})")
     return vol_map, reached_low
 
 
@@ -793,19 +797,128 @@ def _item_daily_pct(item: dict[str, Any]) -> float:
     return ((curr - prev) / prev * 100.0) if prev > 0 else 0.0
 
 
+def _item_daily_delta(item: dict[str, Any]) -> float:
+    hist = item.get("history") or []
+    if len(hist) < 2:
+        return 0.0
+    prev = float(hist[-2].get("youpinSell") or 0)
+    curr = float(hist[-1].get("youpinSell") or 0)
+    return curr - prev
+
+
+def is_fake_ask_item(item: dict[str, Any]) -> bool:
+    """与前端 index.html 的 getFakeAskReasons 保持 100% 一致的虚标判定规则。"""
+    hist = item.get("history") or []
+    if not hist:
+        return True
+    latest = hist[-1]
+    sell = float(latest.get("youpinSell") or 0)
+    buff = float(latest.get("buffSell") or 0)
+    buy = float(latest.get("youpinBuy") or 0)
+    v7 = item.get("vol7d")
+    buy_num = item.get("buyNum")
+
+    if sell < 13000 and isinstance(v7, int) and v7 <= 3:
+        return True
+    if buff > 0 and sell > buff * 1.30:
+        return True
+    if isinstance(buy_num, int) and buy_num == 0 and sell >= 20:
+        return True
+    if buy > 0 and sell > buy * 1.45:
+        return True
+    return False
+
+
+def prune_market_pool(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    智能池裁剪：在保证网页加载速度的同时，确保无论用户切到哪个品类、是否带计数器、
+    是否勾选「过滤疑似虚标」、还是筛选成交量/在售量/价位/磨损，涨跌幅 Top 50 都能拉满 50 件！
+    """
+    keep_ids: set[str] = set()
+
+    def _keep_top_both(subset: list[dict[str, Any]], limit: int = 55) -> None:
+        if not subset:
+            return
+        up = [r for r in subset if _item_daily_pct(r) > 0]
+        dn = [r for r in subset if _item_daily_pct(r) < 0]
+        up.sort(key=_item_daily_pct, reverse=True)
+        dn.sort(key=_item_daily_pct)
+        for r in up[:limit]:
+            keep_ids.add(r["id"])
+        for r in dn[:limit]:
+            keep_ids.add(r["id"])
+
+    clean_all = [r for r in records if not is_fake_ask_item(r)]
+
+    # 1. 全局 + 8 大品类 × (全部 / 普通 / 暗金)：分别保底 raw、过滤虚标、不同成交量/在售量档位 Top 55
+    cats = [None, "刀具", "手套", "步枪", "狙击枪", "手枪", "微冲/霰弹", "印花/箱子", "探员"]
+    st_modes = [None, "normal", "stattrak", "souvenir"]
+    for cat in cats:
+        cat_raw = records if cat is None else [r for r in records if r.get("category") == cat]
+        cat_clean = clean_all if cat is None else [r for r in clean_all if r.get("category") == cat]
+        for st_m in st_modes:
+            sub_raw = cat_raw if st_m is None else [r for r in cat_raw if r.get("stattrak") == st_m]
+            sub_clean = cat_clean if st_m is None else [r for r in cat_clean if r.get("stattrak") == st_m]
+            if not sub_raw:
+                continue
+            _keep_top_both(sub_raw, 55)
+            _keep_top_both(sub_clean, 55)
+            _keep_top_both([r for r in sub_clean if (r.get("vol7d") or 0) >= 5], 55)
+            _keep_top_both([r for r in sub_clean if (r.get("vol7d") or 0) >= 15], 55)
+            _keep_top_both([r for r in sub_clean if (r.get("vol7d") or 0) >= 50], 55)
+            if st_m is None:
+                _keep_top_both([r for r in sub_clean if (r.get("vol7d") or 0) >= 200], 55)
+                _keep_top_both([r for r in sub_clean if (r.get("sellNum") or 0) >= 50], 55)
+                _keep_top_both([r for r in sub_clean if (r.get("sellNum") or 0) >= 100], 55)
+
+    # 2. 排除印花/箱子后的全网组合（raw + clean + 成交量档位）
+    no_sticker_raw = [r for r in records if r.get("category") != "印花/箱子"]
+    no_sticker_clean = [r for r in clean_all if r.get("category") != "印花/箱子"]
+    _keep_top_both(no_sticker_raw, 55)
+    _keep_top_both(no_sticker_clean, 55)
+    _keep_top_both([r for r in no_sticker_clean if (r.get("vol7d") or 0) >= 50], 55)
+
+    # 3. 5 个快捷价位区间 × (raw + clean)
+    price_bands = [
+        lambda p: p < 100,
+        lambda p: 100 <= p < 500,
+        lambda p: 500 <= p < 2000,
+        lambda p: 2000 <= p < 10000,
+        lambda p: p >= 10000,
+    ]
+    for pred in price_bands:
+        _keep_top_both([r for r in records if r.get("history") and pred(float(r["history"][-1].get("youpinSell") or 0))], 55)
+        _keep_top_both([r for r in clean_all if r.get("history") and pred(float(r["history"][-1].get("youpinSell") or 0))], 55)
+
+    # 4. 6 种磨损 × (raw + clean)
+    for wear_name in ("崭新出厂", "略有磨损", "久经沙场", "破损不堪", "战痕累累", "无涂装"):
+        _keep_top_both([r for r in records if r.get("wear") == wear_name], 55)
+        _keep_top_both([r for r in clean_all if r.get("wear") == wear_name], 55)
+
+    # 5. 涨跌金额榜 Top 55 (raw + clean) & 振幅榜 Top 55
+    for pool in (records, clean_all):
+        for r in sorted(pool, key=lambda x: abs(_item_daily_delta(x)), reverse=True)[:55]:
+            keep_ids.add(r["id"])
+        for r in sorted(pool, key=lambda x: abs(_item_daily_pct(x)), reverse=True)[:55]:
+            keep_ids.add(r["id"])
+
+    kept = [r for r in records if r["id"] in keep_ids]
+    print(f"[CSQAQ] 智能多筛选保底裁剪：原始候选 {len(records)} 件 -> 保留 {len(kept)} 件（确保各品类/暗金/防虚标/成交量筛选均尽量满 50 件）")
+    return kept
+
+
 def enrich_7d_volumes(
     headers: dict[str, str],
     records: list[dict[str, Any]],
     cloud_watchlist: list[dict[str, Any]],
 ) -> tuple[int, int]:
-    """为榜单与云端自选补充真实近7天成交量（优先走 CSQAQ /api/v1/info/chart 精确求和 + 24h 缓存 + 分类/全网扫榜覆盖）。"""
+    """为榜单与云端自选补充真实近7天成交量（全品类日成交扫榜 + 14天滚动日缓存自动累计为精确7日总和）。"""
     t_str = today_str()
-    recent_cutoff = (now_bj().date() - datetime.timedelta(days=2)).isoformat()
     week_cutoff = (now_bj().date() - datetime.timedelta(days=7)).isoformat()
     cache = load_volume_cache()
 
-    # 1. 分类 + 全网过滤低价后的成交量扫榜（覆盖刀/手套/探员 + 全网5元以上最活跃6,000件）
-    daily_map, reached_low = fetch_csqaq_daily_volume_map(headers)
+    # 1. 全品类 Steam 日成交量扫榜（覆盖全部武器大类 + 探员 + 全网5元以上活跃饰品）
+    daily_map, _ = fetch_csqaq_daily_volume_map(headers)
 
     all_items = list(cloud_watchlist) + list(records)
     by_cid: dict[str, list[dict[str, Any]]] = {}
@@ -819,119 +932,40 @@ def enrich_7d_volumes(
         if cid in daily_map:
             daily[t_str] = daily_map[cid]
             entry["vol1d"] = daily_map[cid]
-        elif reached_low and t_str not in daily:
+        elif t_str not in daily:
             daily[t_str] = 0
             entry["vol1d"] = 0
 
-    # 2. 先挑 1 件高流动性活跃饰品验证 /api/v1/info/chart 精确7日成交是否有效，再按优先级批量拉取
-    priority_cids: list[str] = []
-    seen_cids: set[str] = set()
-
-    def _enqueue(items_seq: list[dict[str, Any]]) -> None:
-        for it in items_seq:
-            cid = str(it.get("csqaqId") or "")
-            if cid and cid not in seen_cids:
-                seen_cids.add(cid)
-                priority_cids.append(cid)
-
-    # 先放 1 件已确认高活跃的饰品用于实测校准 chart 接口
-    liquid_items = sorted(
-        [r for r in records if daily_map.get(str(r.get("csqaqId") or ""), 0) >= 20],
-        key=lambda r: daily_map.get(str(r.get("csqaqId") or ""), 0),
-        reverse=True,
-    )
-    if liquid_items:
-        _enqueue(liquid_items[:2])
-
-    _enqueue(cloud_watchlist)
-    sorted_desc = sorted(records, key=_item_daily_pct, reverse=True)
-    sorted_asc = sorted(records, key=_item_daily_pct)
-    _enqueue(sorted_desc[:30])
-    _enqueue(sorted_asc[:30])
-    for cat_name in ("刀具", "手套", "步枪", "狙击枪", "手枪", "微冲/霰弹", "印花/箱子", "探员"):
-        cat_items = [r for r in records if r.get("category") == cat_name]
-        _enqueue(sorted(cat_items, key=_item_daily_pct, reverse=True)[:15])
-        _enqueue(sorted(cat_items, key=_item_daily_pct)[:15])
-    _enqueue(records)
-
-    use_str_params = [True]
-    fetched_now = 0
-    attempts = 0
-    consec_fails = 0
-    start_ts = time.monotonic()
-
-    # 若首条高活跃校准样本 chart 仍返回 0，则说明 CSQAQ 免费端该字段暂未开放图表明细，直接采用高覆盖扫榜数据避免浪费时间
-    chart_supported = True
-    for cid in priority_cids:
-        if not chart_supported or attempts >= MAX_CHART_VOL_FETCH:
-            break
-        if time.monotonic() - start_ts >= MAX_CHART_SECONDS:
-            print(f"[CSQAQ] 达到近7天图表时间预算 ({MAX_CHART_SECONDS}s)，本次已精确拉取 {fetched_now} 件，其余将在后续2小时周期自动补全")
-            break
-        entry = cache.get(cid) or {}
-        if entry.get("date") == t_str and entry.get("vol7d") is not None and entry.get("vol7d", 0) > 0:
-            continue
-        attempts += 1
-        res = fetch_csqaq_7d_volume_chart(headers, cid, use_str_params=use_str_params, debug_log=(attempts <= 2))
-        if res is not None:
-            v7, v1 = res
-            if attempts == 1 and daily_map.get(cid, 0) >= 20 and v7 == 0:
-                print(f"[CSQAQ] 校准样本 id={cid} 日成交={daily_map[cid]} 但 chart 返回空，跳过 chart 明细、改用全网扫榜成交量")
-                chart_supported = False
-                break
-            entry = cache.setdefault(cid, {})
-            entry["vol7d"] = v7
-            entry["vol1d"] = daily_map.get(cid, v1)
-            entry["date"] = t_str
-            entry.setdefault("daily", {})[t_str] = entry["vol1d"]
-            fetched_now += 1
-            consec_fails = 0
-        else:
-            consec_fails += 1
-            if consec_fails >= 3:
-                print(f"[CSQAQ] /api/v1/info/chart 连续失败 {consec_fails} 次，中止本轮精确图表拉取并回退成交量扫榜")
-                break
-
-    # 3. 回填到每一条记录（若某项曾被写入 0 但实际在 daily_map 里有活跃成交，则自动纠正）
+    # 2. 回填到每一条记录（累计满 4 天自动升级为真实多日累计，否则以真实 24h 成交 × 7 估算）
     exact_count = 0
     est_count = 0
     for cid, items_list in by_cid.items():
         entry = cache.get(cid) or {}
-        v7: int | None = None
-        src = ""
         v1 = entry.get("vol1d")
+        daily = entry.get("daily") or {}
+        week_vals = [int(v) for d, v in daily.items() if d >= week_cutoff and v is not None]
 
-        if entry.get("vol7d") is not None and entry.get("date", "") >= recent_cutoff and (entry["vol7d"] > 0 or not daily_map.get(cid)):
-            if chart_supported or entry["vol7d"] > 0:
-                v7 = int(entry["vol7d"])
-                src = "chart"
-                exact_count += 1
-
-        if v7 is None:
-            daily = entry.get("daily") or {}
-            week_vals = [int(v) for d, v in daily.items() if d >= week_cutoff and v is not None]
-            if len(week_vals) >= 4:
-                v7 = sum(week_vals[-7:])
-                src = "accum"
-                exact_count += 1
-            elif v1 is not None:
-                v7 = int(v1) * 7
-                src = "est"
-                est_count += 1
-            else:
-                # 未进入全网 6,000 件 5元以上成交榜且未进刀/手套/探员榜 -> 极低成交（近7天<=3件风险）
-                v7 = 0
-                v1 = 0
-                src = "est"
-                est_count += 1
+        if len(week_vals) >= 4:
+            v7 = sum(week_vals[-7:])
+            src = "accum"
+            exact_count += 1
+        elif v1 is not None:
+            v7 = int(v1) * 7
+            src = "est"
+            est_count += 1
+        else:
+            v7 = 0
+            v1 = 0
+            src = "est"
+            est_count += 1
 
         for it in items_list:
-            it["vol1d"] = int(v1) if v1 is not None else it.get("vol1d")
+            it["vol1d"] = int(v1) if v1 is not None else 0
             it["vol7d"] = v7
             it["vol7dSource"] = src
 
     save_volume_cache(cache)
-    print(f"[CSQAQ] 近7天成交量补充完成：本次精确拉取={fetched_now}件 | 精确近7天={exact_count}件 | 日成交估算={est_count}件")
+    print(f"[CSQAQ] 近7天成交量补充完成：多日真实累计={exact_count}件 | 24h扫榜估算={est_count}件")
     return exact_count, est_count
 
 
@@ -1064,33 +1098,35 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     except Exception as exc:
         print(f"[CSQAQ] 自动绑定 IP 提示（继续尝试拉取）: {exc}")
 
-    # 2. 全市场 + 8大品类（区分不带计数器[普通] vs 带计数器[暗金 StatTrak™]）独立 Top 50 查询计划
-    #    tuple: (label, forced_cat, type_filter, quality_filter, min_price, min_sell_num)
-    category_plans: list[tuple[str, str | None, list[str] | None, list[str] | None, float, int]] = [
-        ("全部-普通", None, None, ["normal", "unusual"], MIN_PRICE, MIN_SELL_NUM),
-        ("全部-暗金", None, None, ["strange", "unusual_strange"], MIN_PRICE, 5),
-        ("刀具-普通", "刀具", ["不限_匕首"], ["unusual"], 100, 5),
-        ("刀具-暗金", "刀具", ["不限_匕首"], ["unusual_strange"], 100, 3),
-        ("手套", "手套", ["不限_手套"], ["unusual"], 100, 5),
-        ("步枪-普通", "步枪", ["AK-47", "M4A1 消音版", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔AR"], ["normal"], 5, 10),
-        ("步枪-暗金", "步枪", ["AK-47", "M4A1 消音版", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔AR"], ["strange"], 5, 5),
-        ("狙击枪-普通", "狙击枪", ["AWP", "SSG 08", "SCAR-20", "G3SG1"], ["normal"], 5, 10),
-        ("狙击枪-暗金", "狙击枪", ["AWP", "SSG 08", "SCAR-20", "G3SG1"], ["strange"], 5, 5),
-        ("手枪-普通", "手枪", ["不限_手枪"], ["normal"], 5, 10),
-        ("手枪-暗金", "手枪", ["不限_手枪"], ["strange"], 5, 5),
-        ("微冲/霰弹-普通", "微冲/霰弹", ["不限_微型冲锋枪", "XM1014", "MAG-7", "截短霰弹枪", "新星", "M249", "内格夫"], ["normal"], 5, 10),
-        ("微冲/霰弹-暗金", "微冲/霰弹", ["不限_微型冲锋枪", "XM1014", "MAG-7", "截短霰弹枪", "新星", "M249", "内格夫"], ["strange"], 5, 5),
-        ("印花/箱子", "印花/箱子", ["不限_武器箱", "印花", "音乐盒", "收藏品", "布章", "通行证"], None, 5, 20),
-        ("探员", "探员", ["不限_探员"], None, 5, 5),
+    # 2. 全市场 + 8大品类（区分不带计数器[普通] vs 带计数器[暗金 StatTrak™]）深度直排抓取计划
+    #    每次单请求拉取 300~500 条（不增加 API 请求次数！），确保过滤虚标/成交量/在售量/价位后依然稳稳满 50 件
+    #    tuple: (label, forced_cat, type_filter, quality_filter, min_price, min_sell_num, page_size)
+    category_plans: list[tuple[str, str | None, list[str] | None, list[str] | None, float, int, int]] = [
+        ("全部-普通", None, None, ["normal", "unusual"], MIN_PRICE, MIN_SELL_NUM, 500),
+        ("全部-暗金", None, None, ["strange", "unusual_strange"], MIN_PRICE, 5, 500),
+        ("刀具-普通", "刀具", ["不限_匕首"], ["unusual"], 100, 5, 450),
+        ("刀具-暗金", "刀具", ["不限_匕首"], ["unusual_strange"], 100, 3, 500),
+        ("手套", "手套", ["不限_手套"], ["unusual"], 100, 5, 350),
+        ("步枪-普通", "步枪", ["AK-47", "M4A1 消音版", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔AR"], ["normal"], 5, 10, 400),
+        ("步枪-暗金", "步枪", ["AK-47", "M4A1 消音版", "M4A4", "AUG", "SG 553", "法玛斯", "加利尔AR"], ["strange"], 5, 5, 400),
+        ("狙击枪-普通", "狙击枪", ["AWP", "SSG 08", "SCAR-20", "G3SG1"], ["normal"], 5, 10, 350),
+        ("狙击枪-暗金", "狙击枪", ["AWP", "SSG 08", "SCAR-20", "G3SG1"], ["strange"], 5, 5, 350),
+        ("手枪-普通", "手枪", ["不限_手枪"], ["normal"], 5, 10, 400),
+        ("手枪-暗金", "手枪", ["不限_手枪"], ["strange"], 5, 5, 400),
+        ("微冲/霰弹-普通", "微冲/霰弹", ["不限_微型冲锋枪", "XM1014", "MAG-7", "截短霰弹枪", "新星", "M249", "内格夫"], ["normal"], 5, 10, 400),
+        ("微冲/霰弹-暗金", "微冲/霰弹", ["不限_微型冲锋枪", "XM1014", "MAG-7", "截短霰弹枪", "新星", "M249", "内格夫"], ["strange"], 5, 5, 400),
+        ("印花/箱子", "印花/箱子", ["不限_武器箱", "印花", "音乐盒", "收藏品", "布章", "通行证"], None, 5, 20, 500),
+        ("探员", "探员", ["不限_探员"], None, 5, 5, 100),
     ]
 
     tagged_rows: list[tuple[str | None, dict[str, Any]]] = []
-    for cat_label, forced_cat, type_filter, quality_filter, min_p, min_n in category_plans:
+    for cat_label, forced_cat, type_filter, quality_filter, min_p, min_n, p_size in category_plans:
         for sort_key in ("价格_价格上升(百分比)_近1天", "价格_价格下降(百分比)_近1天"):
             _, rows = fetch_csqaq_rank_batch(
                 headers,
                 sort_key,
                 pages=1,
+                page_size=p_size,
                 min_price=min_p,
                 min_sell_num=min_n,
                 type_filter=type_filter,
@@ -1100,12 +1136,13 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
             for r in rows:
                 tagged_rows.append((forced_cat, r))
 
-    # 额外补充全市场 1日涨跌金额（¥）Top 50
+    # 额外补充全市场 1日涨跌金额（¥）Top 250（过滤虚标后依然稳稳满 50）
     for sort_key in ("价格_价格上升(金额)_近1天", "价格_价格下降(金额)_近1天"):
         _, rows = fetch_csqaq_rank_batch(
             headers,
             sort_key,
             pages=1,
+            page_size=250,
             min_price=100,
             min_sell_num=5,
             type_filter=None,
@@ -1138,10 +1175,14 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     # 3. 同步拉取用户云端自选清单 data/watchlist.json 中的全部自定义饰品（支持不在 Top 50 里的任意饰品！）
     cloud_watchlist = fetch_cloud_watchlist(headers, by_id, existing_by_id)
 
-    records = list(by_id.values())
+    raw_records = list(by_id.values())
 
-    # 4. 补充近 7 天 Steam 真实成交量（精确图表 + 日成交扫榜 + 24h 缓存，用于防虚标筛选）
-    exact_vol_cnt, est_vol_cnt = enrich_7d_volumes(headers, records, cloud_watchlist)
+    # 4. 全品类 Steam 成交量扫榜回填（用于近7天成交量展示与防虚标筛选）
+    exact_vol_cnt, est_vol_cnt = enrich_7d_volumes(headers, raw_records, cloud_watchlist)
+
+    # 5. 先把全部扫描到的数千件真实饰品录入本地搜索词典 data/catalog.json，再执行多筛选满50保底裁剪
+    catalog_total = update_searchable_catalog(raw_records, cloud_watchlist)
+    records = prune_market_pool(raw_records)
 
     cat_counts: dict[str, int] = {}
     st_counts = {"normal": 0, "stattrak": 0, "souvenir": 0}
@@ -1149,10 +1190,9 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
         cat_counts[r["category"]] = cat_counts.get(r["category"], 0) + 1
         st_counts[r["stattrak"]] = st_counts.get(r["stattrak"], 0) + 1
 
-    catalog_total = update_searchable_catalog(records, cloud_watchlist)
-    scope_desc = f"全市场 + 8大品类（区分普通/暗金StatTrak™）各自独立服务端直排 Top 50 + 近7天成交量防虚标（精确{exact_vol_cnt}件 / 扫榜估算{est_vol_cnt}件）"
-    print(f"[CSQAQ] 全品类+暗金独立 Top 50 抓取完成：收录 {len(records)} 件 | 分类={cat_counts} | 计数器={st_counts} | 近7天成交(精确={exact_vol_cnt}/估算={est_vol_cnt}) | 云端自选={len(cloud_watchlist)} | 词典总计={catalog_total}")
-    return records, cloud_watchlist, len(records), scope_desc
+    scope_desc = f"全市场深度扫描 {len(raw_records)} 件（精选入库 {len(records)} 件）· 8大品类区分普通/暗金 + 过滤虚标与成交量筛选满 50 保底"
+    print(f"[CSQAQ] 深度抓取完成：扫描 {len(raw_records)} 件 -> 入库 {len(records)} 件 | 分类={cat_counts} | 计数器={st_counts} | 成交量(累计={exact_vol_cnt}/24h估算={est_vol_cnt}) | 词典总计={catalog_total}")
+    return records, cloud_watchlist, len(raw_records), scope_desc
 
 
 def fetch_steamdt_real(api_key: str, existing_market: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
