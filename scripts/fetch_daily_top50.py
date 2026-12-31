@@ -89,6 +89,21 @@ WATCHLIST_FILE = DATA_DIR / "watchlist.json"
 CATALOG_FILE = DATA_DIR / "catalog.json"
 VOLUME_CACHE_FILE = DATA_DIR / "volume_cache.json"
 YYYP_ID_MAP_FILE = DATA_DIR / "yyyp_id_map.json"
+STICKER_HELPER_FILE = DATA_DIR / "sticker_helper.json"
+
+# 高价贴纸枪搜寻助手覆盖的 10 把热门枪（与价格涨跌 Top 50 完全独立）
+HOT_STICKER_GUNS = [
+    "AK-47",
+    "M4A1消音版",
+    "M4A4",
+    "AWP",
+    "USP消音版",
+    "格洛克18型",
+    "沙漠之鹰",
+    "MP9",
+    "MAC-10",
+    "加利尔 AR",
+]
 
 MIN_PRICE = float(os.getenv("MIN_PRICE", "5"))
 MIN_SELL_NUM = int(os.getenv("MIN_SELL_NUM", "10"))
@@ -711,8 +726,11 @@ def fetch_csqaq_7d_volume_chart(
     return (sum(last7), last7[-1])
 
 
-def fetch_csqaq_daily_volume_map(headers: dict[str, str]) -> tuple[dict[str, int], bool]:
-    """用 get_rank_list (page_size=500) 按 Steam 日成交量倒序分类+全网扫榜，覆盖全部武器大类与活跃饰品至日成交=1。"""
+def fetch_csqaq_daily_volume_map(
+    headers: dict[str, str],
+    collected_rows: dict[str, dict[str, Any]] | None = None,
+) -> tuple[dict[str, int], bool]:
+    """用 get_rank_list (page_size=500) 按 Steam 日成交量倒序分类+全网扫榜，覆盖全部武器大类、高价印花与活跃饰品至日成交=1。"""
     url = "https://api.csqaq.com/api/v1/info/get_rank_list"
     vol_map: dict[str, int] = {}
     reached_low = False
@@ -725,12 +743,15 @@ def fetch_csqaq_daily_volume_map(headers: dict[str, str]) -> tuple[dict[str, int
         ("手枪成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_手枪"], "价格最低价": 5, "在售最少": 3}, 5),
         ("微冲霰弹成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_微型冲锋枪", "XM1014", "MAG-7", "截短霰弹枪", "新星", "M249", "内格夫"], "价格最低价": 5, "在售最少": 3}, 5),
         ("探员成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["不限_探员"], "价格最低价": 5}, 1),
+        ("高价印花成交榜", {"排序": ["成交量_Steam日成交量"], "类型": ["印花"], "价格最低价": 100, "在售最少": 1}, 3),
+        ("高价印花波动榜", {"排序": ["价格_价格上升(金额)_近1天"], "类型": ["印花"], "价格最低价": 100, "在售最少": 1}, 1),
         ("全网5元以上成交榜", {"排序": ["成交量_Steam日成交量"], "价格最低价": 5, "在售最少": 3}, 8),
     ]
 
     for plan_name, flt, max_pages in sweep_plans:
         plan_count = 0
         plan_min: int | None = None
+        is_vol_plan = flt.get("排序") == ["成交量_Steam日成交量"]
         for page in range(1, max_pages + 1):
             time.sleep(1.1)
             try:
@@ -759,6 +780,11 @@ def fetch_csqaq_daily_volume_map(headers: dict[str, str]) -> tuple[dict[str, int
                     gid = str(r.get("id") or "")
                     if not gid:
                         continue
+                    if collected_rows is not None and gid not in collected_rows:
+                        collected_rows[gid] = r
+                    if not is_vol_plan:
+                        plan_count += 1
+                        continue
                     v: int | None = None
                     for key in (msg, "turnover_number", "steam_turnover_number", "steam_volume", "volume"):
                         if key and key in r:
@@ -775,9 +801,9 @@ def fetch_csqaq_daily_volume_map(headers: dict[str, str]) -> tuple[dict[str, int
 
                 if page == 1:
                     print(f"[CSQAQ] [{plan_name}] 第1页: msg={msg} | 返回={len(rows)}条 | 头部成交={sample_vals}")
-                    if not sample_vals:
+                    if is_vol_plan and not sample_vals:
                         break
-                if len(rows) < 500 or (page_min is not None and page_min <= 0):
+                if len(rows) < 500 or (is_vol_plan and page_min is not None and page_min <= 0):
                     if plan_name == "全网5元以上成交榜":
                         reached_low = True
                     break
@@ -939,14 +965,15 @@ def enrich_7d_volumes(
     headers: dict[str, str],
     records: list[dict[str, Any]],
     cloud_watchlist: list[dict[str, Any]],
-) -> tuple[int, int]:
+) -> tuple[int, int, dict[str, dict[str, Any]]]:
     """为榜单与云端自选补充真实近7天成交量（全品类日成交扫榜 + 14天滚动日缓存自动累计为精确7日总和）。"""
     t_str = today_str()
     week_cutoff = (now_bj().date() - datetime.timedelta(days=7)).isoformat()
     cache = load_volume_cache()
 
-    # 1. 全品类 Steam 日成交量扫榜（覆盖全部武器大类 + 探员 + 全网5元以上活跃饰品）
-    daily_map, _ = fetch_csqaq_daily_volume_map(headers)
+    # 1. 全品类 Steam 日成交量扫榜（覆盖全部武器大类 + 高价印花 + 探员 + 全网5元以上活跃饰品）
+    swept_rows: dict[str, dict[str, Any]] = {}
+    daily_map, _ = fetch_csqaq_daily_volume_map(headers, collected_rows=swept_rows)
 
     all_items = list(cloud_watchlist) + list(records)
     by_cid: dict[str, list[dict[str, Any]]] = {}
@@ -963,6 +990,13 @@ def enrich_7d_volumes(
         elif t_str not in daily:
             daily[t_str] = 0
             entry["vol1d"] = 0
+
+    # 同步保存高价印花与热门枪的日成交量进缓存
+    for gid, v in daily_map.items():
+        if gid not in by_cid:
+            entry = cache.setdefault(gid, {})
+            entry.setdefault("daily", {})[t_str] = v
+            entry["vol1d"] = v
 
     # 2. 回填到每一条记录（累计满 4 天自动升级为真实多日累计，否则以真实 24h 成交 × 7 估算）
     exact_count = 0
@@ -993,8 +1027,231 @@ def enrich_7d_volumes(
             it["vol7dSource"] = src
 
     save_volume_cache(cache)
-    print(f"[CSQAQ] 近7天成交量补充完成：多日真实累计={exact_count}件 | 24h扫榜估算={est_count}件")
-    return exact_count, est_count
+    print(f"[CSQAQ] 近7天成交量补充完成：多日真实累计={exact_count}件 | 24h扫榜估算={est_count}件 | 扫榜原始记录={len(swept_rows)}件")
+    return exact_count, est_count, swept_rows
+
+
+def _is_real_sticker_name(name: str) -> bool:
+    s = (name or "").strip()
+    return s.startswith("印花") or s.startswith("Sticker |")
+
+
+def _sticker_effect_label(name: str) -> str:
+    if "（全息）" in name or "(全息)" in name or "(Holo)" in name:
+        return "全息"
+    if "（金色）" in name or "(金色)" in name or "(Gold)" in name:
+        return "金色"
+    if "（闪亮）" in name or "(闪亮)" in name or "(Foil)" in name:
+        return "闪亮"
+    if "（闪耀）" in name or "(闪耀)" in name or "(Glitter)" in name:
+        return "闪耀"
+    if "（透镜）" in name or "(透镜)" in name or "(Lenticular)" in name:
+        return "透镜"
+    return "普通"
+
+
+def _sticker_copy_keyword(name: str) -> str:
+    s = (name or "").strip()
+    for prefix in ("印花 | ", "印花| ", "印花 |", "印花|", "Sticker | "):
+        if s.startswith(prefix):
+            return s[len(prefix) :].strip()
+    return s
+
+
+def _calc_vol7d_from_cache(cid: str, vol_cache: dict[str, dict[str, Any]], fallback_vol1d: int | None = None) -> int:
+    week_cutoff = (now_bj().date() - datetime.timedelta(days=7)).isoformat()
+    entry = vol_cache.get(cid) or {}
+    daily = entry.get("daily") or {}
+    week_vals = [int(v) for d, v in daily.items() if d >= week_cutoff and v is not None]
+    if len(week_vals) >= 4:
+        return sum(week_vals[-7:])
+    v1 = entry.get("vol1d")
+    if v1 is not None:
+        return int(v1) * 7
+    if fallback_vol1d is not None:
+        return int(fallback_vol1d) * 7
+    return 0
+
+
+def build_and_save_sticker_helper(
+    raw_records: list[dict[str, Any]],
+    swept_rows: dict[str, dict[str, Any]] | None = None,
+    watchlist_items: list[dict[str, Any]] | None = None,
+) -> tuple[int, int]:
+    """生成独立栏目「高价贴纸枪搜寻助手」数据包 data/sticker_helper.json（>=100元高价印花库 + 10大热门枪底价/活跃榜）。"""
+    yyyp_map = load_yyyp_id_map()
+    vol_cache = load_volume_cache()
+    hot_set = set(HOT_STICKER_GUNS)
+
+    sticker_by_id: dict[str, dict[str, Any]] = {}
+    gun_by_weapon: dict[str, dict[str, dict[str, Any]]] = {g: {} for g in HOT_STICKER_GUNS}
+
+    def _ingest_entry(
+        cid: str,
+        name: str,
+        price: float,
+        rate: float,
+        sell_num: int,
+        vol7d: int,
+        wear: str,
+        stattrak: str,
+        yyyp_id: int | None,
+    ) -> None:
+        if not cid or not name or price <= 0:
+            return
+        yid = yyyp_id if (yyyp_id and yyyp_id > 0) else yyyp_map.get(cid)
+
+        # 1. 高价印花（>= ¥100）
+        if _is_real_sticker_name(name):
+            if price >= 100:
+                prev = sticker_by_id.get(cid)
+                # 优先保留有在售数或价格更新的记录
+                if prev is None or (sell_num > 0 and prev.get("sn", 0) == 0) or (vol7d > prev.get("v7", 0)):
+                    row: dict[str, Any] = {
+                        "id": cid,
+                        "n": name,
+                        "kw": _sticker_copy_keyword(name),
+                        "ef": _sticker_effect_label(name),
+                        "p": round2(price),
+                        "r": round2(rate),
+                        "sn": int(sell_num or 0),
+                        "v7": int(vol7d or 0),
+                    }
+                    if yid and yid > 0:
+                        row["y"] = int(yid)
+                    sticker_by_id[cid] = row
+            return
+
+        # 2. 10 把热门主战枪皮肤
+        weapon = infer_weapon(name)
+        if weapon in hot_set:
+            if not wear and "(" in name and ")" in name:
+                wear = name.split("(")[-1].rstrip(")").strip()
+            prev = gun_by_weapon[weapon].get(cid)
+            if prev is None or (sell_num > prev.get("sn", 0)) or (vol7d > prev.get("v7", 0)):
+                row = {
+                    "id": cid,
+                    "n": name,
+                    "w": wear or "无涂装",
+                    "s": stattrak or infer_stattrak(name),
+                    "p": round2(price),
+                    "r": round2(rate),
+                    "sn": int(sell_num or 0),
+                    "v7": int(vol7d or 0),
+                }
+                if yid and yid > 0:
+                    row["y"] = int(yid)
+                gun_by_weapon[weapon][cid] = row
+
+    # 来源 1：全量扫榜原始行（信息最全，含最新价格、在售数、成交量）
+    for gid, g in (swept_rows or {}).items():
+        name = str(g.get("name") or "").strip()
+        sell = round2(g.get("yyyp_sell_price") or g.get("buff_sell_price") or g.get("sell_price") or 0)
+        sell_num = int(g.get("yyyp_sell_num") or g.get("buff_sell_num") or 0)
+        rate = extract_row_rate(g)
+        v1 = _safe_int_val(g.get("turnover_number"))
+        v7 = _calc_vol7d_from_cache(gid, vol_cache, fallback_vol1d=v1)
+        wear = str(g.get("exterior_localized_name") or "").strip()
+        st = infer_stattrak(name, str(g.get("quality_localized_name") or ""))
+        yid = _safe_int_val(g.get("yyyp_id"))
+        _ingest_entry(gid, name, sell, rate, sell_num, v7, wear, st, yid)
+
+    # 来源 2：本轮规范化记录 + 自选监控
+    for it in list(raw_records) + list(watchlist_items or []):
+        cid = str(it.get("csqaqId") or "").strip()
+        hist = it.get("history") or []
+        sell = round2(hist[-1].get("youpinSell") or 0) if hist else 0.0
+        rate = _item_daily_pct(it)
+        sell_num = int(it.get("sellNum") or 0)
+        v7 = int(it.get("vol7d") or _calc_vol7d_from_cache(cid, vol_cache))
+        _ingest_entry(
+            cid,
+            str(it.get("name") or ""),
+            sell,
+            rate,
+            sell_num,
+            v7,
+            str(it.get("wear") or ""),
+            str(it.get("stattrak") or "normal"),
+            _safe_int_val(it.get("yyypId")),
+        )
+
+    # 来源 3：本地全库词典 data/catalog.json 兜底补充（确保每把枪都有充沛候选）
+    if CATALOG_FILE.exists():
+        try:
+            cat_rows = json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
+            if isinstance(cat_rows, list):
+                for row in cat_rows:
+                    if not isinstance(row, dict):
+                        continue
+                    cid = str(row.get("id") or "").strip()
+                    name = str(row.get("n") or "").strip()
+                    price = round2(row.get("p") or 0)
+                    v7 = _calc_vol7d_from_cache(cid, vol_cache)
+                    yid = _safe_int_val(row.get("y"))
+                    if cid in sticker_by_id:
+                        continue
+                    weapon = infer_weapon(name)
+                    if weapon in hot_set and cid in gun_by_weapon[weapon]:
+                        continue
+                    _ingest_entry(
+                        cid,
+                        name,
+                        price,
+                        0.0,
+                        0,
+                        v7,
+                        str(row.get("w") or ""),
+                        str(row.get("s") or "normal"),
+                        yid,
+                    )
+        except Exception:
+            pass
+
+    # 排序与精简输出：高价印花保留最多 1200 张（优先高成交/高在售/高价）
+    stickers_out = sorted(
+        sticker_by_id.values(),
+        key=lambda x: (x.get("v7", 0), x.get("sn", 0), x.get("p", 0)),
+        reverse=True,
+    )[:1200]
+
+    # 每把热门枪保留「底价最低 120 款（含普通/暗金） + 在售最活跃 120 款」并集，保证前端怎么筛选都满 50
+    guns_out: dict[str, list[dict[str, Any]]] = {}
+    total_gun_skins = 0
+    for gname in HOT_STICKER_GUNS:
+        items = list(gun_by_weapon[gname].values())
+        keep_ids: set[str] = set()
+        # 优先有在售或有成交的皮肤进入最低价榜；不足时用全部补足
+        active = [x for x in items if x.get("sn", 0) >= 3 or x.get("v7", 0) >= 7]
+        low_pool = active if len(active) >= 60 else items
+        for x in sorted(low_pool, key=lambda r: r.get("p", 999999))[:120]:
+            keep_ids.add(x["id"])
+        for st_mode in ("normal", "stattrak"):
+            sub = [x for x in low_pool if x.get("s") == st_mode]
+            for x in sorted(sub, key=lambda r: r.get("p", 999999))[:60]:
+                keep_ids.add(x["id"])
+            for x in sorted(sub, key=lambda r: (r.get("sn", 0), r.get("v7", 0), -r.get("p", 0)), reverse=True)[:60]:
+                keep_ids.add(x["id"])
+        for x in sorted(items, key=lambda r: (r.get("sn", 0), r.get("v7", 0), -r.get("p", 0)), reverse=True)[:120]:
+            keep_ids.add(x["id"])
+        kept_list = sorted(
+            [x for x in items if x["id"] in keep_ids],
+            key=lambda r: r.get("p", 999999),
+        )
+        guns_out[gname] = kept_list
+        total_gun_skins += len(kept_list)
+
+    payload = {
+        "updatedAt": now_bj().strftime("%Y-%m-%d %H:%M:%S (北京时间)"),
+        "gunsList": HOT_STICKER_GUNS,
+        "stickerCount": len(stickers_out),
+        "gunSkinCount": total_gun_skins,
+        "stickers": stickers_out,
+        "guns": guns_out,
+    }
+    STICKER_HELPER_FILE.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"[StickerHelper] 高价贴纸枪助手数据已生成：>=100元印花={len(stickers_out)}张 | 10大热门枪皮肤={total_gun_skins}款")
+    return len(stickers_out), total_gun_skins
 
 
 def load_yyyp_id_map() -> dict[str, int]:
@@ -1381,11 +1638,14 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
 
     raw_records = list(by_id.values())
 
-    # 4. 全品类 Steam 成交量扫榜回填（用于近7天成交量展示与防虚标筛选）
-    exact_vol_cnt, est_vol_cnt = enrich_7d_volumes(headers, raw_records, cloud_watchlist + sb_watched_items)
+    # 4. 全品类 Steam 成交量扫榜回填（用于近7天成交量展示、防虚标筛选与高价印花/10大热门枪数据采集）
+    exact_vol_cnt, est_vol_cnt, swept_rows = enrich_7d_volumes(headers, raw_records, cloud_watchlist + sb_watched_items)
 
     # 4.2 回填悠悠有品真实 templateId（yyyp_id），确保自选监控与涨跌 Top 50 能一键直达悠悠官网对应商品页
     yyyp_covered, yyyp_total = enrich_yyyp_ids(headers, raw_records, cloud_watchlist + sb_watched_items)
+
+    # 4.3 生成独立的「高价贴纸枪搜寻助手」数据包 data/sticker_helper.json
+    build_and_save_sticker_helper(raw_records, swept_rows, cloud_watchlist + sb_watched_items)
 
     # 4.5 若已配置 Supabase，把所有注册用户关注的饰品最新实价写回 public.watched_prices，并检查是否触发「预期出售价」邮件提醒
     upsert_supabase_watched_prices(sb_watched_items)
