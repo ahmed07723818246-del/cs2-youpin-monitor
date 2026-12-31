@@ -16,10 +16,18 @@ create table if not exists public.user_watchlists (
   cost numeric not null default 0,
   buy_alert numeric not null default 0,
   sell_alert numeric not null default 0,
+  user_email text not null default '',
+  last_alert_target numeric not null default 0,
+  last_alert_sent_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (user_id, csqaq_id)
 );
+
+-- 兼容已建旧表：增量补充邮箱提醒字段（重复执行完全安全）
+alter table public.user_watchlists add column if not exists user_email text not null default '';
+alter table public.user_watchlists add column if not exists last_alert_target numeric not null default 0;
+alter table public.user_watchlists add column if not exists last_alert_sent_at timestamptz;
 
 create index if not exists idx_user_watchlists_user on public.user_watchlists (user_id);
 create index if not exists idx_user_watchlists_csqaq on public.user_watchlists (csqaq_id);

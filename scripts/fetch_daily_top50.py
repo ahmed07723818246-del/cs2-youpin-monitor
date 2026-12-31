@@ -20,11 +20,17 @@
 from __future__ import annotations
 
 import datetime
+import html as html_mod
 import json
 import math
 import os
 import random
+import smtplib
 import time
+from email.header import Header
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.utils import formataddr
 from pathlib import Path
 from typing import Any
 import urllib.error
@@ -33,9 +39,24 @@ import urllib.request
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
 
-def http_post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: int = 30) -> tuple[int, str]:
+def http_post_json(url: str, headers: dict[str, str], payload: dict[str, Any] | list[Any], timeout: int = 30) -> tuple[int, str]:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as err:
+        err_body = ""
+        try:
+            err_body = err.read().decode("utf-8", errors="ignore")[:300]
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {err.code} {err.reason}: {err_body}") from err
+
+
+def http_patch_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: int = 25) -> tuple[int, str]:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers=headers, method="PATCH")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, resp.read().decode("utf-8")
@@ -1181,8 +1202,9 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
     # 4. 全品类 Steam 成交量扫榜回填（用于近7天成交量展示与防虚标筛选）
     exact_vol_cnt, est_vol_cnt = enrich_7d_volumes(headers, raw_records, cloud_watchlist + sb_watched_items)
 
-    # 4.5 若已配置 Supabase，把所有注册用户关注的饰品最新实价写回 public.watched_prices
+    # 4.5 若已配置 Supabase，把所有注册用户关注的饰品最新实价写回 public.watched_prices，并检查是否触发「预期出售价」邮件提醒
     upsert_supabase_watched_prices(sb_watched_items)
+    check_and_send_target_sell_emails(raw_records + sb_watched_items)
 
     # 5. 先把全部扫描到的数千件真实饰品录入本地搜索词典 data/catalog.json，再执行多筛选满50保底裁剪
     catalog_total = update_searchable_catalog(raw_records, cloud_watchlist + sb_watched_items)
@@ -1286,6 +1308,276 @@ def upsert_supabase_watched_prices(items: list[dict[str, Any]]) -> None:
         except Exception as exc:
             print(f"[Supabase] 写回 watched_prices 第 {i // 100 + 1} 批失败: {exc}")
     print(f"[Supabase] 已将 {len(payload)} 件多用户自选实时行情写回 watched_prices")
+
+
+def _infer_smtp_host_port(smtp_user: str) -> tuple[str, int]:
+    domain = smtp_user.split("@")[-1].lower().strip() if "@" in smtp_user else ""
+    presets = {
+        "qq.com": ("smtp.qq.com", 465),
+        "foxmail.com": ("smtp.qq.com", 465),
+        "163.com": ("smtp.163.com", 465),
+        "126.com": ("smtp.126.com", 465),
+        "yeah.net": ("smtp.yeah.net", 465),
+        "gmail.com": ("smtp.gmail.com", 465),
+        "outlook.com": ("smtp.office365.com", 587),
+        "hotmail.com": ("smtp.office365.com", 587),
+        "live.com": ("smtp.office365.com", 587),
+        "icloud.com": ("smtp.mail.me.com", 587),
+    }
+    return presets.get(domain, ("", 465))
+
+
+def send_email_notification(to_email: str, subject: str, html_body: str, text_body: str) -> bool:
+    """发送提醒邮件：优先使用免费的 SMTP（QQ/163/Gmail等，自动识别服务器），也兼容 Resend API。"""
+    smtp_user = os.getenv("SMTP_USER", "").strip()
+    smtp_pass = os.getenv("SMTP_PASS", "").strip()
+    resend_key = os.getenv("RESEND_API_KEY", "").strip()
+
+    if smtp_user and smtp_pass:
+        host = os.getenv("SMTP_HOST", "").strip()
+        port_raw = os.getenv("SMTP_PORT", "").strip()
+        auto_host, auto_port = _infer_smtp_host_port(smtp_user)
+        host = host or auto_host
+        port = int(port_raw) if port_raw.isdigit() else auto_port
+        if not host:
+            print(f"[Email] 无法根据 {smtp_user} 自动识别 SMTP 服务器，请在 GitHub Secrets 补充 SMTP_HOST")
+            return False
+
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = str(Header(subject, "utf-8"))
+        msg["From"] = formataddr((str(Header("悠悠有品 CS2 行情监控", "utf-8")), smtp_user))
+        msg["To"] = to_email
+        msg.attach(MIMEText(text_body, "plain", "utf-8"))
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=20) as srv:
+                srv.login(smtp_user, smtp_pass)
+                srv.sendmail(smtp_user, [to_email], msg.as_string())
+        else:
+            with smtplib.SMTP(host, port, timeout=20) as srv:
+                srv.ehlo()
+                srv.starttls()
+                srv.login(smtp_user, smtp_pass)
+                srv.sendmail(smtp_user, [to_email], msg.as_string())
+        return True
+
+    if resend_key:
+        email_from = os.getenv("EMAIL_FROM", "").strip() or "CS2 悠悠行情监控 <onboarding@resend.dev>"
+        http_post_json(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+            payload={
+                "from": email_from,
+                "to": [to_email],
+                "subject": subject,
+                "html": html_body,
+                "text": text_body,
+            },
+            timeout=20,
+        )
+        return True
+
+    return False
+
+
+def _fetch_supabase_user_emails_map(sb_url: str, sb_key: str) -> dict[str, str]:
+    """兜底读取 Supabase Auth 用户 ID -> 注册邮箱映射（用于兼容未写入 user_email 的旧自选行）。"""
+    out: dict[str, str] = {}
+    headers = {"apikey": sb_key, "Authorization": f"Bearer {sb_key}", "Content-Type": "application/json"}
+    try:
+        _, raw = http_get_json(f"{sb_url}/auth/v1/admin/users?page=1&per_page=1000", headers=headers, timeout=20)
+        data = json.loads(raw)
+        users = data.get("users") if isinstance(data, dict) else data
+        if isinstance(users, list):
+            for u in users:
+                if isinstance(u, dict) and u.get("id") and u.get("email"):
+                    out[str(u["id"])] = str(u["email"]).strip()
+    except Exception as exc:
+        print(f"[Email] 兜底读取 auth/admin/users 提示: {exc}")
+    return out
+
+
+def check_and_send_target_sell_emails(all_items: list[dict[str, Any]]) -> None:
+    """检查所有注册用户设置了「预期出售价」的自选饰品，达到目标价时向注册邮箱发送提醒邮件（24小时内同目标不重复发送）。"""
+    sb_url, sb_key = _get_supabase_admin_cfg()
+    if not sb_url or not sb_key:
+        return
+
+    has_email_cfg = bool((os.getenv("SMTP_USER", "").strip() and os.getenv("SMTP_PASS", "").strip()) or os.getenv("RESEND_API_KEY", "").strip())
+    sb_headers = _sb_admin_headers(sb_key)
+
+    # 读取所有设置了 sell_alert > 0 的记录
+    try:
+        _, raw = http_get_json(
+            f"{sb_url}/rest/v1/user_watchlists?sell_alert=gt.0&select=id,user_id,csqaq_id,skin_name,wear,cost,sell_alert,user_email,last_alert_target,last_alert_sent_at",
+            headers=sb_headers,
+            timeout=20,
+        )
+        rows = json.loads(raw)
+    except Exception as exc:
+        # 兼容尚未执行增量 ALTER TABLE 的旧表
+        if "42703" in str(exc) or "column" in str(exc):
+            try:
+                _, raw = http_get_json(
+                    f"{sb_url}/rest/v1/user_watchlists?sell_alert=gt.0&select=id,user_id,csqaq_id,skin_name,wear,cost,sell_alert",
+                    headers=sb_headers,
+                    timeout=20,
+                )
+                rows = json.loads(raw)
+            except Exception as exc2:
+                print(f"[Email] 读取预期出售价监控列表失败: {exc2}")
+                return
+        else:
+            print(f"[Email] 读取预期出售价监控列表失败: {exc}")
+            return
+
+    if not isinstance(rows, list) or not rows:
+        return
+
+    price_by_cid: dict[str, dict[str, Any]] = {}
+    for it in all_items:
+        cid = str(it.get("csqaqId") or "").strip()
+        if cid and it.get("history"):
+            price_by_cid[cid] = it
+
+    now_dt = now_bj()
+    now_iso = now_dt.isoformat()
+    auth_email_map: dict[str, str] | None = None
+    grouped_hits: dict[str, list[dict[str, Any]]] = {}
+
+    for row in rows:
+        cid = str(row.get("csqaq_id") or "").strip()
+        target = float(row.get("sell_alert") or 0)
+        if not cid or target <= 0:
+            continue
+        item = price_by_cid.get(cid)
+        if not item:
+            continue
+        latest_pt = item["history"][-1]
+        curr_price = float(latest_pt.get("youpinSell") or 0)
+        if curr_price < target:
+            continue
+
+        # 24 小时内同一目标价防重复骚扰
+        last_target = float(row.get("last_alert_target") or 0)
+        last_sent_raw = str(row.get("last_alert_sent_at") or "").strip()
+        if last_sent_raw and abs(last_target - target) < 0.01:
+            try:
+                last_dt = datetime.datetime.fromisoformat(last_sent_raw.replace("Z", "+00:00"))
+                if (now_dt.astimezone(datetime.timezone.utc) - last_dt.astimezone(datetime.timezone.utc)).total_seconds() < 24 * 3600:
+                    continue
+            except Exception:
+                pass
+
+        to_email = str(row.get("user_email") or "").strip()
+        if not to_email:
+            if auth_email_map is None:
+                auth_email_map = _fetch_supabase_user_emails_map(sb_url, sb_key)
+            to_email = auth_email_map.get(str(row.get("user_id") or ""), "")
+        if not to_email:
+            continue
+
+        grouped_hits.setdefault(to_email, []).append({
+            "row": row,
+            "item": item,
+            "curr_price": curr_price,
+            "target": target,
+            "cost": float(row.get("cost") or 0),
+        })
+
+    if not grouped_hits:
+        print(f"[Email] 已巡检 {len(rows)} 条预期出售价监控，暂无新触发到价提醒。")
+        return
+
+    if not has_email_cfg:
+        total_hits = sum(len(v) for v in grouped_hits.values())
+        print(f"[Email] 检测到 {total_hits} 条饰品已达预期出售价，但 GitHub Secrets 尚未配置 SMTP_USER/SMTP_PASS（或 RESEND_API_KEY），跳过发信。")
+        return
+
+    site_url = "https://ahmed07723818246-del.github.io/cs2-youpin-monitor/"
+    sent_users = 0
+    for to_email, hits in grouped_hits.items():
+        first_name = hits[0]["item"]["name"]
+        if len(hits) == 1:
+            subject = f"🎯 到价提醒：{first_name} 已达预期出售价 ¥{hits[0]['curr_price']:.2f}！"
+        else:
+            subject = f"🎯 到价提醒：你有 {len(hits)} 件 CS2 自选饰品已达预期出售价！"
+
+        rows_html = []
+        lines_txt = [f"你好！以下自选 CS2 饰品在悠悠有品的最新底价已达到你设定的预期出售价（检测时间：{now_dt.strftime('%Y-%m-%d %H:%M 北京时间')}）：\n"]
+        for h in hits:
+            it = h["item"]
+            curr_p = h["curr_price"]
+            tgt_p = h["target"]
+            cost_p = h["cost"]
+            vol7 = it.get("vol7d")
+            vol_str = f"~{vol7} 件" if isinstance(vol7, int) else "--"
+            if cost_p > 0:
+                pnl = curr_p - cost_p
+                roi = (pnl / cost_p) * 100.0
+                pnl_html = f"<b style='color:{'#dc2626' if pnl >= 0 else '#16a34a'};'>{pnl:+.2f} ({roi:+.1f}%)</b><br/><span style='color:#6b7280;font-size:12px;'>购入 ¥{cost_p:.2f}</span>"
+                pnl_txt = f" | 购入 ¥{cost_p:.2f} | 预计盈亏 {pnl:+.2f} ({roi:+.1f}%)"
+            else:
+                pnl_html = "<span style='color:#6b7280;'>未填购入价</span>"
+                pnl_txt = ""
+
+            rows_html.append(
+                f"<tr>"
+                f"<td style='padding:10px;border-bottom:1px solid #e5e7eb;'><b>{html_mod.escape(it['name'])}</b><br/><span style='color:#6b7280;font-size:12px;'>{html_mod.escape(it.get('wear', ''))}</span></td>"
+                f"<td style='padding:10px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:700;color:#dc2626;'>¥{curr_p:.2f}</td>"
+                f"<td style='padding:10px;border-bottom:1px solid #e5e7eb;text-align:right;'>≥ ¥{tgt_p:.2f}</td>"
+                f"<td style='padding:10px;border-bottom:1px solid #e5e7eb;text-align:right;'>{pnl_html}</td>"
+                f"<td style='padding:10px;border-bottom:1px solid #e5e7eb;text-align:right;color:#4b5563;'>{vol_str}</td>"
+                f"</tr>"
+            )
+            lines_txt.append(f"- {it['name']} ({it.get('wear', '')})：当前 ¥{curr_p:.2f}（预期 ≥ ¥{tgt_p:.2f}）{pnl_txt} | 近7天成交 {vol_str}")
+
+        lines_txt.append(f"\n查看完整实时看板：{site_url}")
+        html_body = f"""
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;max-width:680px;margin:0 auto;padding:20px;color:#111827;">
+          <h2 style="margin:0 0 8px;">🎯 悠悠有品 CS2 到价出售提醒</h2>
+          <p style="margin:0 0 16px;color:#4b5563;font-size:14px;">检测时间：{now_dt.strftime('%Y-%m-%d %H:%M')}（北京时间）· 以下自选饰品已到达你设定的预期出售价：</p>
+          <table style="width:100%;border-collapse:collapse;font-size:14px;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
+            <thead>
+              <tr style="background:#f9fafb;color:#374151;text-align:left;">
+                <th style="padding:10px;border-bottom:1px solid #e5e7eb;">饰品 / 磨损</th>
+                <th style="padding:10px;border-bottom:1px solid #e5e7eb;text-align:right;">悠悠当前底价</th>
+                <th style="padding:10px;border-bottom:1px solid #e5e7eb;text-align:right;">预期出售价</th>
+                <th style="padding:10px;border-bottom:1px solid #e5e7eb;text-align:right;">预计盈亏</th>
+                <th style="padding:10px;border-bottom:1px solid #e5e7eb;text-align:right;">近7天成交</th>
+              </tr>
+            </thead>
+            <tbody>{''.join(rows_html)}</tbody>
+          </table>
+          <div style="margin-top:18px;">
+            <a href="{site_url}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;font-size:14px;">打开我的自选监控看板 ↗</a>
+          </div>
+          <p style="margin-top:16px;font-size:12px;color:#6b7280;">提示：同一目标价 24 小时内仅提醒一次；如需调整预期出售价或关闭提醒，可登录后在自选列表直接修改。</p>
+        </div>
+        """
+
+        try:
+            ok = send_email_notification(to_email, subject, html_body, "\n".join(lines_txt))
+            if ok:
+                sent_users += 1
+                print(f"[Email] 已成功发送到价提醒邮件给 {to_email}（命中 {len(hits)} 件）")
+                for h in hits:
+                    row_id = h["row"].get("id")
+                    if row_id is not None:
+                        try:
+                            http_patch_json(
+                                f"{sb_url}/rest/v1/user_watchlists?id=eq.{row_id}",
+                                headers=sb_headers,
+                                payload={"last_alert_target": h["target"], "last_alert_sent_at": now_iso},
+                                timeout=15,
+                            )
+                        except Exception as p_exc:
+                            print(f"[Email] 更新去重标记失败 id={row_id}: {p_exc}")
+        except Exception as exc:
+            print(f"[Email] 发送到价邮件给 {to_email} 失败: {exc}")
+
+    print(f"[Email] 本轮到价提醒邮件巡检完成：共发送 {sent_users} 位用户")
 
 
 def fetch_steamdt_real(api_key: str, existing_market: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:

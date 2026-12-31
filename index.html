@@ -618,8 +618,8 @@
                   <th class="text-right">悠悠今日底价</th>
                   <th class="text-right">日涨跌幅</th>
                   <th class="text-right hide-sm">近7天成交</th>
-                  <th class="text-right hide-sm">购入成本 / 盈亏</th>
-                  <th class="text-right hide-md">抄底 / 止盈预警</th>
+                  <th class="text-right hide-sm">购入价 / 盈亏</th>
+                  <th class="text-right hide-md">预期出售价 / 邮件提醒</th>
                   <th class="text-right">操作</th>
                 </tr>
               </thead>
@@ -670,28 +670,34 @@
     </div>
   </div>
 
-  <!-- 自选编辑成本/预警弹窗 -->
+  <!-- 自选编辑购入价 / 预期出售价（选填 + 到价自动邮件提醒）弹窗 -->
   <div id="editWatchModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeEditWatchModal()">
-    <div class="modal" style="max-width:460px;">
+    <div class="modal" style="max-width:480px;">
       <div class="modal-header">
-        <h2 id="ewTitle" class="modal-title">设置成本价与预警线</h2>
+        <div>
+          <h2 id="ewTitle" class="modal-title">填写购入价与预期出售价</h2>
+          <div class="muted" style="font-size:12px;margin-top:2px;">以下价格均为<strong>选填</strong>，可随时修改或留空</div>
+        </div>
         <button class="btn btn-sm" onclick="closeEditWatchModal()">关闭</button>
       </div>
       <form onsubmit="saveWatchMeta(event)">
         <input type="hidden" id="ewId" />
-        <div class="form-grid" style="margin-bottom:16px;">
+        <div class="form-grid" style="margin-bottom:14px;">
           <div class="field">
-            <label>我的购入成本价 (¥，选填)</label>
-            <input id="ewCost" class="input tabular" type="number" step="0.01" min="0" placeholder="用于自动计算持仓盈亏" />
+            <label>购入价 (¥，选填)</label>
+            <input id="ewCost" class="input tabular" type="number" step="0.01" min="0" placeholder="可不填；填写后自动算持仓盈亏与收益率" />
           </div>
           <div class="field">
-            <label>低价抄底预警线 (≤ ¥，选填)</label>
-            <input id="ewBuy" class="input tabular" type="number" step="0.01" min="0" placeholder="跌破此价显示绿色抄底提示" />
+            <label>预期出售价 · 到价自动发邮件提醒 (≥ ¥，选填)</label>
+            <input id="ewSell" class="input tabular" type="number" step="0.01" min="0" placeholder="可不填；悠悠底价达到此价自动发送邮件通知" />
           </div>
           <div class="field">
-            <label>高价止盈预警线 (≥ ¥，选填)</label>
-            <input id="ewSell" class="input tabular" type="number" step="0.01" min="0" placeholder="涨超此价显示红色止盈提示" />
+            <label>低价抄底提醒价 (≤ ¥，选填)</label>
+            <input id="ewBuy" class="input tabular" type="number" step="0.01" min="0" placeholder="可不填；跌破此价在页面显示绿色抄底标签" />
           </div>
+        </div>
+        <div id="ewEmailHint" class="step-card" style="font-size:12px;margin-bottom:14px;">
+          📧 填写「预期出售价」后，云端每 2 小时自动监测悠悠底价，到价即向你的注册邮箱发送提醒邮件（24 小时内不重复骚扰）。
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;">
           <button type="button" class="btn" onclick="closeEditWatchModal()">取消</button>
@@ -1050,7 +1056,7 @@
           return;
         }
         const base = authConfig.supabaseUrl.replace(/\/$/, '');
-        const body = {
+        const baseBody = {
           user_id: sbSession.user.id,
           csqaq_id: csqaqId,
           skin_name: payload.name || `CSQAQ #${csqaqId}`,
@@ -1061,26 +1067,35 @@
           buy_alert: Number(payload.buyAlert || 0),
           sell_alert: Number(payload.sellAlert || 0)
         };
+        const bodyWithEmail = { ...baseBody, user_email: sbSession.user.email || '' };
         try {
-          const resp = await fetch(`${base}/rest/v1/user_watchlists?on_conflict=user_id,csqaq_id`, {
+          let resp = await fetch(`${base}/rest/v1/user_watchlists?on_conflict=user_id,csqaq_id`, {
             method: 'POST',
             headers: { ...sbHeaders(true), Prefer: 'resolution=merge-duplicates,return=representation' },
-            body: JSON.stringify(body)
+            body: JSON.stringify(bodyWithEmail)
           });
           if (!resp.ok) {
             let errData = {};
             try { errData = await resp.json(); } catch (e) {}
-            if (errData.code === '42501' || String(errData.message || '').includes('permission denied')) {
+            if (errData.code === 'PGRST204' || errData.code === '42703' || String(errData.message || '').includes('user_email')) {
+              resp = await fetch(`${base}/rest/v1/user_watchlists?on_conflict=user_id,csqaq_id`, {
+                method: 'POST',
+                headers: { ...sbHeaders(true), Prefer: 'resolution=merge-duplicates,return=representation' },
+                body: JSON.stringify(baseBody)
+              });
+            } else if (errData.code === '42501' || String(errData.message || '').includes('permission denied')) {
               throw new Error('数据库表未授权 (42501)：请先在 Supabase SQL Editor 运行 4 行 grant 授权语句');
+            } else {
+              throw new Error(errData.message || `HTTP ${resp.status}`);
             }
-            throw new Error(errData.message || `HTTP ${resp.status}`);
           }
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const saved = await resp.json();
           const row = Array.isArray(saved) ? saved[0] : saved;
           userWatchRows = [row, ...userWatchRows.filter(x => String(x.csqaq_id) !== csqaqId)];
           renderAll();
           renderGlobalSearchResults();
-          showToast(`✅ 已将「${body.skin_name}」存入你的云端自选账号！`);
+          showToast(`✅ 已将「${baseBody.skin_name}」存入你的云端自选账号！可点击行内填写购入价与预期出售价`);
         } catch (err) {
           showToast(`保存云端自选失败：${err.message}`);
         }
@@ -1141,14 +1156,36 @@
         const ok = await ensureValidSession();
         if (!ok) { openAuthModal('login'); return false; }
         const base = authConfig.supabaseUrl.replace(/\/$/, '');
-        const resp = await fetch(`${base}/rest/v1/user_watchlists?user_id=eq.${encodeURIComponent(sbSession.user.id)}&csqaq_id=eq.${encodeURIComponent(cid)}`, {
+        const existing = (userWatchRows || []).find(r => String(r.csqaq_id) === cid);
+        const targetChanged = !existing || Number(existing.sell_alert || 0) !== Number(sellAlert || 0);
+        const basePatch = { cost, buy_alert: buyAlert, sell_alert: sellAlert, updated_at: new Date().toISOString() };
+        const fullPatch = {
+          ...basePatch,
+          user_email: sbSession.user.email || '',
+          ...(targetChanged ? { last_alert_target: 0, last_alert_sent_at: null } : {})
+        };
+        const patchUrl = `${base}/rest/v1/user_watchlists?user_id=eq.${encodeURIComponent(sbSession.user.id)}&csqaq_id=eq.${encodeURIComponent(cid)}`;
+        let resp = await fetch(patchUrl, {
           method: 'PATCH',
           headers: { ...sbHeaders(true), Prefer: 'return=representation' },
-          body: JSON.stringify({ cost, buy_alert: buyAlert, sell_alert: sellAlert, updated_at: new Date().toISOString() })
+          body: JSON.stringify(fullPatch)
         });
+        if (!resp.ok) {
+          let errData = {};
+          try { errData = await resp.json(); } catch (e) {}
+          if (errData.code === 'PGRST204' || errData.code === '42703' || String(errData.message || '').includes('column')) {
+            resp = await fetch(patchUrl, {
+              method: 'PATCH',
+              headers: { ...sbHeaders(true), Prefer: 'return=representation' },
+              body: JSON.stringify(basePatch)
+            });
+          } else {
+            throw new Error(errData.message || `HTTP ${resp.status}`);
+          }
+        }
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         userWatchRows = userWatchRows.map(r => String(r.csqaq_id) === cid
-          ? { ...r, cost, buy_alert: buyAlert, sell_alert: sellAlert }
+          ? { ...r, ...basePatch, ...(targetChanged ? { last_alert_target: 0, last_alert_sent_at: null } : {}) }
           : r);
         return true;
       }
@@ -1901,7 +1938,9 @@
           meta: {
             cost: Number(row.cost || 0),
             buyAlert: Number(row.buy_alert || 0),
-            sellAlert: Number(row.sell_alert || 0)
+            sellAlert: Number(row.sell_alert || 0),
+            lastAlertSentAt: row.last_alert_sent_at || null,
+            lastAlertTarget: Number(row.last_alert_target || 0)
           }
         }));
       } else {
@@ -1946,7 +1985,7 @@
         const hitBuy = meta.buyAlert > 0 && st.latest.youpinSell > 0 && st.latest.youpinSell <= meta.buyAlert;
         const hitSell = meta.sellAlert > 0 && st.latest.youpinSell >= meta.sellAlert;
         if (hitBuy) alerts.push(`${item.name}(抄底)`);
-        if (hitSell) alerts.push(`${item.name}(止盈)`);
+        if (hitSell) alerts.push(`${item.name}(到达预期出售价)`);
         return { cid, item, isCloudAccount, meta, st, hitBuy, hitSell };
       });
 
@@ -1962,7 +2001,7 @@
       document.getElementById('wUpDown').textContent = `${upCnt} 涨 / ${downCnt} 跌`;
 
       const pnlEl = document.getElementById('wTotalPnl');
-      pnlEl.textContent = hasCost ? `${totalPnl >= 0 ? '+' : ''}${fmtMoney(round2(totalPnl))}` : '未填成本';
+      pnlEl.textContent = hasCost ? `${totalPnl >= 0 ? '+' : ''}${fmtMoney(round2(totalPnl))}` : '未填购入价';
       pnlEl.className = `kpi-value tabular ${hasCost ? deltaClass(totalPnl) : 'muted'}`;
 
       document.getElementById('wAlertCount').textContent = alerts.length;
@@ -1977,11 +2016,33 @@
       tbody.innerHTML = rows.map(({ cid, item, isCloudAccount, meta, st, hitBuy, hitSell }) => {
         const sgn = st.pct > 0 ? '+' : '';
         const pnl = meta.cost > 0 && st.latest.youpinSell > 0 ? round2(st.latest.youpinSell - meta.cost) : null;
+        const roiPct = pnl !== null && meta.cost > 0 ? ((pnl / meta.cost) * 100).toFixed(1) : null;
         const stType = getItemStattrak(item);
         const stBadge = stType === 'stattrak' ? '<span class="src-tag st">暗金</span>' : '';
         const syncTag = isCloudAccount
           ? (item.isPendingPrice ? '<span class="src-tag demo">☁️ 已存账号·2h内同步实价</span>' : '<span class="src-tag live">☁️ 账号云端同步</span>')
           : (item.isPendingPrice ? '<span class="src-tag">本机自选·词典参考价</span>' : '<span class="src-tag">本机自选</span>');
+        const emailSent = Boolean(meta.lastAlertSentAt && meta.sellAlert > 0 && Number(meta.lastAlertTarget) === Number(meta.sellAlert));
+
+        const costCellHtml = pnl !== null
+          ? `<div style="cursor:pointer;" onclick="openEditWatchModal('${item.id}','cost')" title="点击修改购入价">
+               <div class="${deltaClass(pnl)}" style="font-weight:600;">${pnl >= 0 ? '+' : ''}${fmtMoney(pnl)} <span style="font-size:11px;">(${pnl >= 0 ? '+' : ''}${roiPct}%)</span></div>
+               <div class="muted" style="font-size:12px;">购入 ${fmtMoney(meta.cost)}</div>
+             </div>`
+          : `<button class="btn btn-sm" style="font-size:11px;padding:3px 7px;opacity:.85;" onclick="openEditWatchModal('${item.id}','cost')">+ 填购入价</button>`;
+
+        const targetCellHtml = meta.sellAlert > 0
+          ? `<div style="cursor:pointer;" onclick="openEditWatchModal('${item.id}','sell')" title="点击修改预期出售价">
+               <div style="font-weight:600;color:${hitSell ? '#ef4444' : 'var(--text)'};">预期 ≥ ${fmtMoney(meta.sellAlert)}</div>
+               <div class="muted" style="font-size:11px;">
+                 ${emailSent ? '📧 已发到价邮件' : '📧 到价自动发邮件'}${meta.buyAlert > 0 ? ' · 抄底≤' + fmtMoney(meta.buyAlert) : ''}
+               </div>
+             </div>`
+          : `<div>
+               <button class="btn btn-sm" style="font-size:11px;padding:3px 7px;opacity:.85;" onclick="openEditWatchModal('${item.id}','sell')">+ 填预期出售价</button>
+               ${meta.buyAlert > 0 ? `<div class="muted" style="font-size:11px;margin-top:2px;">抄底 ≤ ${fmtMoney(meta.buyAlert)}</div>` : ''}
+             </div>`;
+
         return `
           <tr>
             <td>
@@ -1994,7 +2055,8 @@
                     ${stBadge}
                     ${syncTag}
                     ${hitBuy ? '<span class="pill pill-buy">已到抄底价</span>' : ''}
-                    ${hitSell ? '<span class="pill pill-sell">已达止盈价</span>' : ''}
+                    ${hitSell ? '<span class="pill pill-sell">已达预期出售价</span>' : ''}
+                    ${emailSent ? '<span class="src-tag live" title="云端已向你的注册邮箱发送过到价提醒邮件">📧 已发提醒</span>' : ''}
                   </div>
                 </div>
               </div>
@@ -2002,14 +2064,10 @@
             <td class="text-right" style="font-weight:700;">${st.latest.youpinSell > 0 ? fmtMoney(st.latest.youpinSell) : '<span class="muted">待同步</span>'}</td>
             <td class="text-right ${deltaClass(st.delta)}" style="font-weight:600;">${item.isPendingPrice ? '<span class="muted">--</span>' : `${sgn}${st.pct.toFixed(2)}%`}</td>
             <td class="text-right hide-sm">${formatVol7dHtml(item, st)}</td>
-            <td class="text-right hide-sm">
-              ${pnl !== null ? `<div class="${deltaClass(pnl)}" style="font-weight:600;">${pnl >= 0 ? '+' : ''}${fmtMoney(pnl)}</div><div class="muted" style="font-size:12px;">成本 ${fmtMoney(meta.cost)}</div>` : '<span class="muted">--</span>'}
-            </td>
-            <td class="text-right hide-md muted" style="font-size:12px;">
-              ${meta.buyAlert > 0 ? '买≤' + fmtMoney(meta.buyAlert) : '买--'} / ${meta.sellAlert > 0 ? '卖≥' + fmtMoney(meta.sellAlert) : '卖--'}
-            </td>
+            <td class="text-right hide-sm">${costCellHtml}</td>
+            <td class="text-right hide-md">${targetCellHtml}</td>
             <td class="text-right" style="white-space:nowrap;">
-              <button class="btn btn-sm" onclick="openEditWatchModal('${item.id}')">设预警</button>
+              <button class="btn btn-sm" onclick="openEditWatchModal('${item.id}')">购入/预期价</button>
               <button class="btn btn-sm btn-danger" onclick="removeCloudWatchItem('${esc(cid)}')">移除</button>
             </td>
           </tr>
@@ -2036,7 +2094,7 @@
       });
     }
 
-    function openEditWatchModal(id) {
+    function openEditWatchModal(id, focusField = '') {
       const item = findItemById(id);
       if (!item) return;
       const cid = String(item.csqaqId || id).replace(/^csqaq_/, '');
@@ -2048,11 +2106,20 @@
         meta = (watchMap && (watchMap[id] || watchMap[`csqaq_${cid}`])) || item.cloudWatchMeta || {};
       }
       document.getElementById('ewId').value = id;
-      document.getElementById('ewTitle').textContent = `${item.name} · 成本与预警`;
+      document.getElementById('ewTitle').textContent = `${item.name} · 购入价与预期出售价`;
       document.getElementById('ewCost').value = meta.cost || '';
       document.getElementById('ewBuy').value = meta.buyAlert || '';
       document.getElementById('ewSell').value = meta.sellAlert || '';
+      const emailHint = document.getElementById('ewEmailHint');
+      if (emailHint) {
+        const userEmail = isLoggedIn() ? (sbSession.user.email || '') : '';
+        emailHint.innerHTML = userEmail
+          ? `📧 <strong>到价自动邮件提醒</strong>：到达「预期出售价」时将自动发送提醒邮件至你的注册邮箱 <code>${esc(userEmail)}</code>（每 2 小时自动检测一次，同一目标价 24 小时内不重复骚扰）。`
+          : `📧 填写「预期出售价」并登录云端账号后，到达该价格将自动向你的注册邮箱发送提醒邮件。`;
+      }
       document.getElementById('editWatchModal').classList.remove('hidden');
+      if (focusField === 'cost') setTimeout(() => document.getElementById('ewCost').focus(), 40);
+      if (focusField === 'sell') setTimeout(() => document.getElementById('ewSell').focus(), 40);
     }
     function closeEditWatchModal() { document.getElementById('editWatchModal').classList.add('hidden'); }
 
@@ -2066,12 +2133,14 @@
       try {
         if (isCloudAuthEnabled() && isLoggedIn()) {
           await updateCloudWatchMeta(cid, cost, buyAlert, sellAlert);
-          showToast('✅ 已将成本价与预警线同步保存至你的云端账号');
+          showToast(sellAlert > 0
+            ? `✅ 已保存！当悠悠底价 ≥ ¥${sellAlert} 时将自动发邮件提醒 ${sbSession.user.email || ''}`
+            : '✅ 已将购入价与提醒设置同步保存至你的云端账号');
         } else {
           if (!watchMap) watchMap = {};
           watchMap[id] = { ...(watchMap[id] || {}), cost, buyAlert, sellAlert };
           saveWatchMap();
-          showToast('已保存成本价与预警线设置');
+          showToast('已保存购入价与预期出售价设置');
         }
         closeEditWatchModal();
         renderAll();
