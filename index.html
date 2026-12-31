@@ -998,7 +998,8 @@
 
     function getFakeAskReasons(item, st) {
       const reasons = [];
-      if (typeof item.vol7d === 'number' && item.vol7d <= 3) {
+      const overSteamCap = st.latest.youpinSell >= 13000;
+      if (!overSteamCap && typeof item.vol7d === 'number' && item.vol7d <= 3) {
         reasons.push(`近7天仅${item.vol7d}件成交`);
       }
       if (st.latest.buffSell > 0 && st.latest.youpinSell > st.latest.buffSell * 1.30) {
@@ -1014,7 +1015,10 @@
       return reasons;
     }
 
-    function formatVol7dHtml(item) {
+    function formatVol7dHtml(item, st) {
+      if (st && st.latest && st.latest.youpinSell >= 13000 && (!item.vol7d || item.vol7d === 0)) {
+        return `<div class="muted" title="Steam 市场单件上架最高限价约 $2,000（约 ¥1.3~1.4 万），高端大件主要在悠悠/BUFF 成交，请结合在售/求购单与 BUFF 价差判断">超Steam上限</div><div class="muted" style="font-size:11px;">看在售/求购</div>`;
+      }
       if (typeof item.vol7d !== 'number') {
         return `<div class="muted">--</div><div style="font-size:11px;opacity:.75;">待同步</div>`;
       }
@@ -1024,11 +1028,11 @@
         ? 'color:#ef4444;font-weight:700;'
         : (item.vol7d >= 50 ? 'color:var(--live);font-weight:700;' : 'font-weight:600;');
       const tip = isEst
-        ? '按 CSQAQ Steam 日成交量估算，精确近 7 天数据将随定时任务自动补全'
-        : 'CSQAQ Steam 官方近 7 天真实成交量总和';
+        ? '按 CSQAQ Steam 日成交量 × 7 估算（连续采集满 4 天后将自动升级为 7 日真实累计值）'
+        : 'CSQAQ Steam 官方近 7 天真实成交量累计';
       const sub = typeof item.vol1d === 'number'
         ? `24h ${item.vol1d}件`
-        : (isEst ? '日成交估算' : '官方7日实测');
+        : (isEst ? '日成交估算' : '官方7日累计');
       return `
         <div style="${style}" title="${tip}">${prefix}${item.vol7d} 件</div>
         <div class="muted" style="font-size:11px;">${sub}</div>
@@ -1253,7 +1257,7 @@
               <div style="font-weight:700;">${sgn}${st.pct.toFixed(2)}%</div>
               <div style="font-size:12px;opacity:.85;">${sgn}${fmtMoney(st.delta)}</div>
             </td>
-            <td class="text-right hide-sm">${formatVol7dHtml(item)}</td>
+            <td class="text-right hide-sm">${formatVol7dHtml(item, st)}</td>
             <td class="text-right hide-md">
               <div class="muted">${item.sellNum || '--'} 在售</div>
               <div class="muted" style="font-size:11px;">${typeof item.buyNum === 'number' ? item.buyNum + ' 求购' : ''}</div>
@@ -1569,10 +1573,15 @@
 
       const steamRatio = st.latest.steamSell > 0 ? ((st.latest.youpinSell / (st.latest.steamSell * 0.87)) * 100).toFixed(1) + '%' : '--';
       const fakeReasons = getFakeAskReasons(item, st);
-      const vol7Text = typeof item.vol7d === 'number'
-        ? `${item.vol7dSource === 'est' && item.vol7d > 0 ? '~' : ''}${item.vol7d} 件`
-        : '--';
-      const vol1Text = typeof item.vol1d === 'number' ? `近24h ${item.vol1d} 件` : '等待同步';
+      const overSteamCap = st.latest.youpinSell >= 13000 && (!item.vol7d || item.vol7d === 0);
+      const vol7Text = overSteamCap
+        ? '超Steam上限'
+        : (typeof item.vol7d === 'number'
+          ? `${item.vol7dSource === 'est' && item.vol7d > 0 ? '~' : ''}${item.vol7d} 件`
+          : '--');
+      const vol1Text = overSteamCap
+        ? '单价>¥1.3万看在售/求购'
+        : (typeof item.vol1d === 'number' ? `近24h ${item.vol1d} 件` : '等待同步');
       const riskBanner = fakeReasons.length
         ? `<div style="margin-bottom:12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(239,68,68,.4);background:rgba(239,68,68,.1);color:#ef4444;font-size:12px;">
              <strong>⚠ 疑似虚标风险提示：</strong>${esc(fakeReasons.join('；'))}（建议核对近7天成交量与求购价后再判断真实涨跌）
