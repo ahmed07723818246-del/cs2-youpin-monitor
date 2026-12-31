@@ -9,3 +9,9 @@
 /data/*
   Cache-Control: no-cache, no-store, must-revalidate
   Pragma: no-cache
+  Access-Control-Allow-Origin: *
+
+/userscript/*
+  Cache-Control: no-cache, no-store, must-revalidate
+  Pragma: no-cache
+  Access-Control-Allow-Origin: *

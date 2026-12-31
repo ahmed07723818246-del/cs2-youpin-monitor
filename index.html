@@ -384,10 +384,9 @@
 
     <!-- 主视图切换 -->
     <nav class="main-nav">
-      <div class="seg-control" style="flex-wrap:wrap;">
+      <div class="seg-control">
         <button id="navTop50" class="seg-btn active" onclick="switchView('top50')">每日涨跌幅 Top 50</button>
         <button id="navWatch" class="seg-btn" onclick="switchView('watchlist')">我的自选监控 (<span id="watchCount">0</span>)</button>
-        <button id="navSticker" class="seg-btn" onclick="switchView('sticker')">🎯 高价贴纸枪助手</button>
       </div>
       <div class="actions">
         <a class="btn btn-sm" href="https://github.com/ahmed07723818246-del/cs2-youpin-monitor/actions" target="_blank" rel="noopener">手动触发云端抓取 ↗</a>
@@ -635,145 +634,6 @@
       </div>
     </section>
 
-    <!-- ==================== 视图三：高价贴纸枪搜寻助手（独立栏目） ==================== -->
-    <section id="viewSticker" class="hidden">
-      <!-- 1. 贴纸溢价 (SP%) 秒算器 -->
-      <div class="panel" style="padding:16px 18px;margin-bottom:14px;">
-        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">
-          <div>
-            <strong style="font-size:15px;">🧮 贴纸溢价（SP%）秒算器</strong>
-            <span class="muted" style="font-size:12px;margin-left:8px;">逛悠悠看到带高价贴纸的枪皮，填标价秒算是不是捡漏（也可从下方榜单/印花库一键填入）</span>
-          </div>
-          <button class="btn btn-sm" onclick="clearSpCalc()">清空重置</button>
-        </div>
-
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end;">
-          <div class="field">
-            <label for="spBasePrice">枪皮底价 (¥) <span id="spGunLabel" class="muted" style="font-weight:400;"></span></label>
-            <input id="spBasePrice" class="input" style="width:100%;" type="number" step="0.01" min="0" placeholder="如 150（可从下方点填入）" oninput="updateSpCalc()" />
-          </div>
-          <div class="field">
-            <label for="spStickerTotal">枪上贴纸总价 (¥)</label>
-            <input id="spStickerTotal" class="input" style="width:100%;" type="number" step="0.01" min="0" placeholder="如 400（可从高价印花累加）" oninput="updateSpCalc()" />
-          </div>
-          <div class="field">
-            <label for="spAskPrice">悠悠卖家标价 (¥)</label>
-            <input id="spAskPrice" class="input" style="width:100%;" type="number" step="0.01" min="0" placeholder="输入你看到的在售标价" oninput="updateSpCalc()" />
-          </div>
-          <div id="spResultBox" style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:9px 12px;font-size:12px;line-height:1.5;">
-            <div class="muted">填入底价、贴纸总价与标价，立即计算溢价与吃贴率 (SP%)</div>
-          </div>
-        </div>
-        <div id="spStickerChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;"></div>
-      </div>
-
-      <!-- 2. 子栏目切换：热门 10 枪直达榜 vs >=100元高价印花库 -->
-      <div class="panel">
-        <div class="toolbar">
-          <div class="toolbar-row">
-            <div class="seg-control" style="flex-wrap:wrap;">
-              <button id="subTabHotGuns" class="seg-btn active" onclick="setStickerSubTab('guns')">🔫 热门 10 枪直达榜 (Top 50)</button>
-              <button id="subTabStickers" class="seg-btn" onclick="setStickerSubTab('stickers')">🏷️ ≥ ¥100 高价印花速查库 (<span id="highStickerTotalBadge">--</span>)</button>
-            </div>
-            <span id="stickerHelperUpdated" class="muted tabular" style="font-size:12px;">数据与云端每 2 小时同步</span>
-          </div>
-        </div>
-
-        <!-- 子视图 A：10 把热门枪（格洛克 / USP / AK-47 / M4A1-S / M4A4 / AWP / 沙鹰 / MP9 / MAC-10 / 加利尔 AR） -->
-        <div id="stickerGunsPane">
-          <div class="toolbar" style="border-top:none;padding-top:10px;">
-            <div class="toolbar-row" style="justify-content:space-between;">
-              <div class="seg-control" style="flex-wrap:wrap;">
-                <button id="gunModeLowest" class="seg-btn active" onclick="setHotGunMode('lowest')">💰 底价最低 Top 50（低总价好捡漏）</button>
-                <button id="gunModeActive" class="seg-btn" onclick="setHotGunMode('active')">🔥 在售最活跃 Top 50（货源多贴纸多）</button>
-              </div>
-              <span id="hotGunSummary" class="muted tabular" style="font-size:12px;">当前展示 -- 款</span>
-            </div>
-            <div id="hotGunQuickBar" class="toolbar-row" style="justify-content:flex-start;gap:6px;"></div>
-            <div class="toolbar-row">
-              <input id="hotGunSearch" class="input input-grow" type="text" placeholder="搜索皮肤名（如：红线、二西莫夫、印花集、火神、精英之作...）" oninput="renderStickerHelper()" />
-              <select id="hotGunSt" class="select" onchange="renderStickerHelper()">
-                <option value="all">普通 + 暗金</option>
-                <option value="normal">仅普通（不带计数器）</option>
-                <option value="stattrak">仅暗金（StatTrak™）</option>
-                <option value="souvenir">仅纪念品</option>
-              </select>
-              <select id="hotGunWear" class="select" onchange="renderStickerHelper()">
-                <option value="全部">全部磨损</option>
-                <option value="崭新出厂">崭新出厂 (FN)</option>
-                <option value="略有磨损">略有磨损 (MW)</option>
-                <option value="久经沙场">久经沙场 (FT)</option>
-                <option value="破损不堪">破损不堪 (WW)</option>
-                <option value="战痕累累">战痕累累 (BS)</option>
-              </select>
-            </div>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th style="width:52px;">排名</th>
-                  <th>热门枪皮 / 磨损 / 计数器</th>
-                  <th class="text-right">悠悠底价</th>
-                  <th class="text-right hide-sm">在售数</th>
-                  <th class="text-right hide-sm">近7天成交</th>
-                  <th class="text-right">快捷操作</th>
-                </tr>
-              </thead>
-              <tbody id="hotGunBody" class="tabular"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- 子视图 B：>= ¥100 高价印花速查库 -->
-        <div id="stickerListPane" class="hidden">
-          <div class="toolbar" style="border-top:none;padding-top:10px;">
-            <div id="stickerBandBar" class="toolbar-row" style="justify-content:flex-start;gap:6px;">
-              <button class="btn btn-sm btn-primary" data-band="all" onclick="setStickerPriceBand('all')">全部 ≥ ¥100</button>
-              <button class="btn btn-sm" data-band="100to300" onclick="setStickerPriceBand('100to300')">¥100 ~ ¥300</button>
-              <button class="btn btn-sm" data-band="300to1000" onclick="setStickerPriceBand('300to1000')">¥300 ~ ¥1,000</button>
-              <button class="btn btn-sm" data-band="1000to5000" onclick="setStickerPriceBand('1000to5000')">¥1,000 ~ ¥5,000</button>
-              <button class="btn btn-sm" data-band="over5000" onclick="setStickerPriceBand('over5000')">¥5,000+ 顶级</button>
-              <span id="stickerListSummary" class="muted tabular" style="font-size:12px;margin-left:auto;">命中 -- 张</span>
-            </div>
-            <div class="toolbar-row">
-              <input id="stickerSearch" class="input input-grow" type="text" placeholder="搜索高价印花（如：皇冠、卡托、全息、Titan、NAVI、咆哮、金色...）" oninput="renderStickerHelper()" />
-              <select id="stickerEffect" class="select" onchange="renderStickerHelper()">
-                <option value="全部">全部工艺</option>
-                <option value="全息">全息 (Holo)</option>
-                <option value="金色">金色 (Gold)</option>
-                <option value="闪亮">闪亮 (Foil)</option>
-                <option value="闪耀">闪耀 (Glitter)</option>
-                <option value="透镜">透镜 (Lenticular)</option>
-                <option value="普通">普通</option>
-              </select>
-              <select id="stickerSort" class="select" onchange="renderStickerHelper()">
-                <option value="hot">按热门度（成交/在售）</option>
-                <option value="priceDesc">价格：高 → 低</option>
-                <option value="priceAsc">价格：低 → 高</option>
-                <option value="rateDesc">24h 涨幅：高 → 低</option>
-              </select>
-            </div>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th style="width:52px;">排名</th>
-                  <th>印花名称 / 工艺</th>
-                  <th class="text-right">悠悠底价</th>
-                  <th class="text-right hide-sm">24h 涨跌</th>
-                  <th class="text-right hide-sm">在售 / 7日成交</th>
-                  <th class="text-right">快捷操作</th>
-                </tr>
-              </thead>
-              <tbody id="stickerListBody" class="tabular"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <footer>
       <div>
         由 GitHub Actions <strong>每 2 小时自动拉取一次</strong>（北京时间偶数整点）并发布至 GitHub Pages · 0 元免费托管
@@ -935,12 +795,6 @@
       verification: {}, syncLogs: [], cloudWatchlist: [], market: []
     };
     let catalogList = [];
-    let stickerHelperData = { updatedAt: '--', gunsList: [], stickers: [], guns: {} };
-    let stickerSubTab = 'guns'; // 'guns' | 'stickers'
-    let hotGunFilter = '全部';
-    let hotGunMode = 'lowest'; // 'lowest' | 'active'
-    let stickerPriceBand = 'all'; // 'all' | '100to300' | '300to1000' | '1000to5000' | 'over5000'
-    let spSelectedStickers = []; // [{ n, p }]
     let authConfig = { supabaseUrl: '', supabaseAnonKey: '' };
     let sbSession = loadSbSession();
     let authMode = 'login';
@@ -1516,10 +1370,8 @@
       currentView = v;
       document.getElementById('viewTop50').classList.toggle('hidden', v !== 'top50');
       document.getElementById('viewWatchlist').classList.toggle('hidden', v !== 'watchlist');
-      document.getElementById('viewSticker').classList.toggle('hidden', v !== 'sticker');
       document.getElementById('navTop50').classList.toggle('active', v === 'top50');
       document.getElementById('navWatch').classList.toggle('active', v === 'watchlist');
-      document.getElementById('navSticker').classList.toggle('active', v === 'sticker');
       renderAll();
     }
 
@@ -2476,332 +2328,12 @@
       showToast(`已导出 ${ranked.length} 条 ${mapTitle[rankMode]} 数据！`);
     }
 
-    // ==================== 独立栏目：高价贴纸枪搜寻助手 & SP% 秒算器 ====================
-    function setStickerSubTab(tab) {
-      stickerSubTab = tab;
-      document.getElementById('subTabHotGuns').classList.toggle('active', tab === 'guns');
-      document.getElementById('subTabStickers').classList.toggle('active', tab === 'stickers');
-      document.getElementById('stickerGunsPane').classList.toggle('hidden', tab !== 'guns');
-      document.getElementById('stickerListPane').classList.toggle('hidden', tab !== 'stickers');
-      renderStickerHelper();
-    }
-    function setHotGunMode(mode) {
-      hotGunMode = mode;
-      document.getElementById('gunModeLowest').classList.toggle('active', mode === 'lowest');
-      document.getElementById('gunModeActive').classList.toggle('active', mode === 'active');
-      renderStickerHelper();
-    }
-    function setHotGunFilter(gun) {
-      hotGunFilter = gun;
-      renderStickerHelper();
-    }
-    function setStickerPriceBand(band) {
-      stickerPriceBand = band;
-      document.querySelectorAll('#stickerBandBar button[data-band]').forEach(btn => {
-        btn.classList.toggle('btn-primary', btn.dataset.band === band);
-      });
-      renderStickerHelper();
-    }
-    function copyTextSafe(txt) {
-      if (!txt) return;
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(txt).catch(() => {});
-          return;
-        }
-      } catch (e) {}
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = txt;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-      } catch (e) {}
-    }
-    function copyStickerKeyword(kw, fullName) {
-      const txt = kw || fullName || '';
-      if (!txt) return;
-      copyTextSafe(txt);
-      showToast(`📋 已复制搜枪词「${txt}」，可直接粘贴到悠悠有品 / BUFF 的印花搜索框！`);
-    }
-    function copyStickerKeywordEl(el) {
-      if (!el) return;
-      copyStickerKeyword(el.dataset.kw || '', el.dataset.name || '');
-    }
-    function fillSpBasePrice(name, price) {
-      const baseEl = document.getElementById('spBasePrice');
-      const lblEl = document.getElementById('spGunLabel');
-      if (baseEl) baseEl.value = Number(price || 0).toFixed(2);
-      if (lblEl) lblEl.textContent = name ? `（${name}）` : '';
-      updateSpCalc();
-      showToast(`🧮 已将「${name}」底价 ¥${Number(price || 0).toFixed(2)} 填入上方计算器`);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-    function fillSpBasePriceEl(el) {
-      if (!el) return;
-      fillSpBasePrice(el.dataset.name || '', Number(el.dataset.price || 0));
-    }
-    function addStickerToSpCalc(name, price) {
-      if (spSelectedStickers.length >= 5) {
-        showToast('一把枪最多贴 5 张印花，如需更换请先点标签上的 × 移除');
-        return;
-      }
-      spSelectedStickers.push({ n: name, p: Number(price || 0) });
-      const sum = spSelectedStickers.reduce((acc, s) => acc + s.p, 0);
-      const stEl = document.getElementById('spStickerTotal');
-      if (stEl) stEl.value = sum.toFixed(2);
-      renderSpStickerChips();
-      updateSpCalc();
-      showToast(`➕ 已将「${name}」(¥${Number(price || 0).toFixed(2)}) 计入贴纸总价，当前共 ${spSelectedStickers.length} 张`);
-    }
-    function addStickerToSpCalcEl(el) {
-      if (!el) return;
-      addStickerToSpCalc(el.dataset.name || '', Number(el.dataset.price || 0));
-    }
-    function removeStickerFromSpCalc(idx) {
-      spSelectedStickers.splice(idx, 1);
-      const sum = spSelectedStickers.reduce((acc, s) => acc + s.p, 0);
-      const stEl = document.getElementById('spStickerTotal');
-      if (stEl) stEl.value = sum > 0 ? sum.toFixed(2) : '';
-      renderSpStickerChips();
-      updateSpCalc();
-    }
-    function clearSpCalc() {
-      spSelectedStickers = [];
-      ['spBasePrice', 'spStickerTotal', 'spAskPrice'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.value = '';
-      });
-      const lblEl = document.getElementById('spGunLabel');
-      if (lblEl) lblEl.textContent = '';
-      renderSpStickerChips();
-      updateSpCalc();
-    }
-    function renderSpStickerChips() {
-      const box = document.getElementById('spStickerChips');
-      if (!box) return;
-      if (!spSelectedStickers.length) {
-        box.innerHTML = '';
-        return;
-      }
-      box.innerHTML = spSelectedStickers.map((s, i) => `
-        <span class="src-tag live" style="display:inline-flex;align-items:center;gap:6px;padding:4px 9px;font-size:12px;">
-          🏷️ ${esc(s.n)} · ${fmtMoney(s.p)}
-          <button type="button" onclick="removeStickerFromSpCalc(${i})" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:700;padding:0 2px;">×</button>
-        </span>
-      `).join('');
-    }
-    function updateSpCalc() {
-      const box = document.getElementById('spResultBox');
-      if (!box) return;
-      const base = parseFloat(document.getElementById('spBasePrice')?.value || '');
-      const stTotal = parseFloat(document.getElementById('spStickerTotal')?.value || '');
-      const ask = parseFloat(document.getElementById('spAskPrice')?.value || '');
-
-      if (!(base > 0) || !(stTotal > 0)) {
-        box.innerHTML = `<div class="muted">填入枪皮底价和贴纸总价，自动给出 5% / 10% / 15% 吃贴参考价；再填卖家标价即可秒算溢价与吃贴率</div>`;
-        return;
-      }
-      const ref5 = base + stTotal * 0.05;
-      const ref10 = base + stTotal * 0.10;
-      const ref15 = base + stTotal * 0.15;
-      const refLine = `<div class="muted tabular" style="font-size:11px;margin-top:3px;">参考价：5% SP = <strong>${fmtMoney(ref5)}</strong> · 10% = <strong>${fmtMoney(ref10)}</strong> · 15% = <strong>${fmtMoney(ref15)}</strong></div>`;
-
-      if (!(ask > 0)) {
-        box.innerHTML = `
-          <div>底价 <strong>${fmtMoney(base)}</strong> + 贴纸总价 <strong>${fmtMoney(stTotal)}</strong></div>
-          ${refLine}
-        `;
-        return;
-      }
-      const overpay = ask - base;
-      const spPct = (overpay / stTotal) * 100;
-      let badge = '';
-      if (overpay <= 0) {
-        badge = `<span class="src-tag live">🔥 零溢价白嫖贴纸！</span>`;
-      } else if (spPct <= 5) {
-        badge = `<span class="src-tag live">🔥 极品捡漏 (&le;5% SP)</span>`;
-      } else if (spPct <= 12) {
-        badge = `<span class="src-tag live">✅ 性价比不错 (5%~12% SP)</span>`;
-      } else if (spPct <= 22) {
-        badge = `<span class="src-tag demo">⚖️ 常规溢价 (12%~22% SP)</span>`;
-      } else {
-        badge = `<span class="src-tag" style="background:rgba(239,68,68,0.18);color:#ef4444;">⚠️ 溢价偏高 (&gt;22% SP)</span>`;
-      }
-      box.innerHTML = `
-        <div class="tabular" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
-          <span>溢价 <strong>${overpay >= 0 ? '+' : ''}${fmtMoney(overpay)}</strong></span>
-          <span>吃贴率 <strong>${spPct.toFixed(1)}% SP</strong></span>
-          ${badge}
-        </div>
-        ${refLine}
-      `;
-    }
-
-    function renderStickerHelper() {
-      const updatedEl = document.getElementById('stickerHelperUpdated');
-      const totalBadge = document.getElementById('highStickerTotalBadge');
-      const stickers = Array.isArray(stickerHelperData.stickers) ? stickerHelperData.stickers : [];
-      const gunsMap = (stickerHelperData && stickerHelperData.guns) || {};
-      const gunsList = Array.isArray(stickerHelperData.gunsList) && stickerHelperData.gunsList.length
-        ? stickerHelperData.gunsList
-        : ['AK-47', 'M4A1消音版', 'M4A4', 'AWP', 'USP消音版', '格洛克18型', '沙漠之鹰', 'MP9', 'MAC-10', '加利尔 AR'];
-
-      if (updatedEl) updatedEl.textContent = `最近同步：${stickerHelperData.updatedAt || cloudData.updatedAt || '--'}`;
-      if (totalBadge) totalBadge.textContent = `${stickers.length} 张`;
-
-      // 渲染 10 把热门枪快捷筛选条
-      const gunBar = document.getElementById('hotGunQuickBar');
-      if (gunBar) {
-        const allBtns = ['全部', ...gunsList];
-        gunBar.innerHTML = allBtns.map(g => {
-          const active = hotGunFilter === g;
-          const cnt = g === '全部'
-            ? gunsList.reduce((acc, k) => acc + ((gunsMap[k] || []).length), 0)
-            : (gunsMap[g] || []).length;
-          return `<button class="btn btn-sm ${active ? 'btn-primary' : ''}" onclick="setHotGunFilter('${esc(g)}')">${g === '全部' ? '全部 10 枪' : esc(g)} <span style="opacity:.75;">(${cnt})</span></button>`;
-        }).join('');
-      }
-
-      if (stickerSubTab === 'guns') {
-        const body = document.getElementById('hotGunBody');
-        const summary = document.getElementById('hotGunSummary');
-        if (!body) return;
-        const kw = (document.getElementById('hotGunSearch')?.value || '').trim().toLowerCase();
-        const stMode = document.getElementById('hotGunSt')?.value || 'all';
-        const wearVal = document.getElementById('hotGunWear')?.value || '全部';
-
-        let pool = [];
-        if (hotGunFilter === '全部') {
-          gunsList.forEach(g => {
-            (gunsMap[g] || []).forEach(x => pool.push({ ...x, _gun: g }));
-          });
-        } else {
-          (gunsMap[hotGunFilter] || []).forEach(x => pool.push({ ...x, _gun: hotGunFilter }));
-        }
-
-        const filtered = pool.filter(x => {
-          if (stMode !== 'all' && (x.s || 'normal') !== stMode) return false;
-          if (wearVal !== '全部' && (x.w || '') !== wearVal) return false;
-          if (kw && !(String(x.n || '').toLowerCase().includes(kw) || String(x._gun || '').toLowerCase().includes(kw))) return false;
-          return Number(x.p || 0) > 0;
-        });
-
-        if (hotGunMode === 'lowest') {
-          filtered.sort((a, b) => (a.p - b.p) || ((b.sn || 0) - (a.sn || 0)));
-        } else {
-          filtered.sort((a, b) => ((b.sn || 0) - (a.sn || 0)) || ((b.v7 || 0) - (a.v7 || 0)) || (a.p - b.p));
-        }
-
-        const top50 = filtered.slice(0, 50);
-        if (summary) {
-          summary.textContent = `命中 ${filtered.length} 款 · 展示 Top ${top50.length}（${hotGunMode === 'lowest' ? '按底价从低到高' : '按在售量与热度从高到低'}）`;
-        }
-        if (!top50.length) {
-          body.innerHTML = `<tr><td colspan="6" class="text-center muted" style="padding:36px;">暂无符合当前筛选条件的枪皮，请放宽磨损或关键词条件</td></tr>`;
-          return;
-        }
-        body.innerHTML = top50.map((x, idx) => {
-          const itemObj = { id: `csqaq_${x.id}`, csqaqId: String(x.id), yyypId: x.y || null, name: x.n };
-          const stTag = x.s === 'stattrak'
-            ? `<span class="src-tag" style="background:rgba(249,115,22,0.16);color:#f97316;">暗金 StatTrak™</span>`
-            : (x.s === 'souvenir' ? `<span class="src-tag" style="background:rgba(234,179,8,0.18);color:#eab308;">纪念品</span>` : '');
-          const ypHtml = buildYoupinLinkHtml(itemObj, '直达悠悠看贴纸 ↗', '去悠悠搜（复制名） ↗');
-          return `
-            <tr>
-              <td><span class="rank-badge ${idx < 3 ? 'top3' : ''}">${idx + 1}</span></td>
-              <td>
-                <div style="font-weight:600;">${esc(x.n)}</div>
-                <div class="muted" style="font-size:12px;margin-top:2px;">${esc(x._gun)} · ${esc(x.w || '无涂装')} ${stTag}</div>
-              </td>
-              <td class="text-right" style="font-weight:700;">${fmtMoney(x.p)}</td>
-              <td class="text-right hide-sm">${x.sn > 0 ? x.sn + ' 件' : '<span class="muted">--</span>'}</td>
-              <td class="text-right hide-sm">${x.v7 > 0 ? '~' + x.v7 + ' 件' : '<span class="muted">--</span>'}</td>
-              <td class="text-right">
-                <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-                  <button class="btn btn-sm" data-name="${esc(x.n)}" data-price="${Number(x.p || 0)}" onclick="fillSpBasePriceEl(this)">🧮 填底价</button>
-                  ${ypHtml}
-                </div>
-              </td>
-            </tr>
-          `;
-        }).join('');
-      } else {
-        const body = document.getElementById('stickerListBody');
-        const summary = document.getElementById('stickerListSummary');
-        if (!body) return;
-        const kw = (document.getElementById('stickerSearch')?.value || '').trim().toLowerCase();
-        const ef = document.getElementById('stickerEffect')?.value || '全部';
-        const sortBy = document.getElementById('stickerSort')?.value || 'hot';
-
-        const filtered = stickers.filter(s => {
-          const p = Number(s.p || 0);
-          if (p < 100) return false;
-          if (stickerPriceBand === '100to300' && !(p >= 100 && p < 300)) return false;
-          if (stickerPriceBand === '300to1000' && !(p >= 300 && p < 1000)) return false;
-          if (stickerPriceBand === '1000to5000' && !(p >= 1000 && p < 5000)) return false;
-          if (stickerPriceBand === 'over5000' && !(p >= 5000)) return false;
-          if (ef !== '全部' && (s.ef || '普通') !== ef) return false;
-          if (kw && !(String(s.n || '').toLowerCase().includes(kw) || String(s.kw || '').toLowerCase().includes(kw))) return false;
-          return true;
-        });
-
-        if (sortBy === 'priceDesc') filtered.sort((a, b) => b.p - a.p);
-        else if (sortBy === 'priceAsc') filtered.sort((a, b) => a.p - b.p);
-        else if (sortBy === 'rateDesc') filtered.sort((a, b) => (b.r || 0) - (a.r || 0));
-        else filtered.sort((a, b) => ((b.v7 || 0) - (a.v7 || 0)) || ((b.sn || 0) - (a.sn || 0)) || (b.p - a.p));
-
-        const shown = filtered.slice(0, 100);
-        if (summary) summary.textContent = `命中 ${filtered.length} 张 ≥¥100 印花 · 展示前 ${shown.length} 张`;
-        if (!shown.length) {
-          body.innerHTML = `<tr><td colspan="6" class="text-center muted" style="padding:36px;">暂无符合条件的高价印花，请调整价格区间或关键词</td></tr>`;
-          return;
-        }
-        body.innerHTML = shown.map((s, idx) => {
-          const itemObj = { id: `csqaq_${s.id}`, csqaqId: String(s.id), yyypId: s.y || null, name: s.n };
-          const rVal = Number(s.r || 0);
-          const rTxt = rVal === 0 ? '<span class="muted">0.00%</span>' : `<span class="${deltaClass(rVal)}">${rVal > 0 ? '+' : ''}${rVal.toFixed(2)}%</span>`;
-          const efColor = s.ef === '全息' ? '#a855f7' : (s.ef === '金色' ? '#eab308' : (s.ef === '闪亮' ? '#3b82f6' : '#8b96a8'));
-          const ypHtml = buildYoupinLinkHtml(itemObj, '悠悠 ↗', '悠悠 ↗');
-          return `
-            <tr>
-              <td><span class="rank-badge ${idx < 3 ? 'top3' : ''}">${idx + 1}</span></td>
-              <td>
-                <div style="font-weight:600;">${esc(s.n)}</div>
-                <div style="margin-top:2px;font-size:12px;">
-                  <span class="src-tag" style="background:rgba(148,163,184,0.14);color:${efColor};">${esc(s.ef || '普通')}</span>
-                  <span class="muted" style="margin-left:6px;">搜枪词：${esc(s.kw || s.n)}</span>
-                </div>
-              </td>
-              <td class="text-right" style="font-weight:700;">${fmtMoney(s.p)}</td>
-              <td class="text-right hide-sm">${rTxt}</td>
-              <td class="text-right hide-sm">
-                <span>${s.sn > 0 ? s.sn + ' 件' : '--'}</span>
-                <span class="muted"> / ${s.v7 > 0 ? '~' + s.v7 : '--'}</span>
-              </td>
-              <td class="text-right">
-                <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-                  <button class="btn btn-sm btn-primary" data-kw="${esc(s.kw || s.n)}" data-name="${esc(s.n)}" onclick="copyStickerKeywordEl(this)">📋 复制搜枪词</button>
-                  <button class="btn btn-sm" data-name="${esc(s.kw || s.n)}" data-price="${Number(s.p || 0)}" onclick="addStickerToSpCalcEl(this)">+ 算溢价</button>
-                  ${ypHtml}
-                </div>
-              </td>
-            </tr>
-          `;
-        }).join('');
-      }
-    }
-
     function renderAll() {
       document.getElementById('updatedAtText').textContent = cloudData.updatedAt || '--';
       renderAccountUI();
       renderTrustCard();
       renderTop50();
       renderWatchlist();
-      renderStickerHelper();
     }
 
     let lastCloudCheckAt = 0;
@@ -2832,11 +2364,10 @@
           cache: 'no-store',
           headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
         };
-        const [resp, cResp, aResp, sResp] = await Promise.all([
+        const [resp, cResp, aResp] = await Promise.all([
           fetch(`./data/latest.json?${bust}`, noCacheOpts),
           fetch(`./data/catalog.json?${bust}`, noCacheOpts).catch(() => null),
           fetch(`./data/auth_config.json?${bust}`, noCacheOpts).catch(() => null),
-          fetch(`./data/sticker_helper.json?${bust}`, noCacheOpts).catch(() => null),
         ]);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const freshData = await resp.json();
@@ -2847,9 +2378,6 @@
         }
         if (aResp && aResp.ok) {
           try { authConfig = await aResp.json(); } catch (e) {}
-        }
-        if (sResp && sResp.ok) {
-          try { stickerHelperData = await sResp.json(); } catch (e) {}
         }
         const cBadge = document.getElementById('catalogCountBadge');
         if (cBadge) {
