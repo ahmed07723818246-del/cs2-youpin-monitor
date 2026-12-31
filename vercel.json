@@ -1,0 +1,19 @@
+{
+  "rewrites": [
+    {
+      "source": "/sb/:path*",
+      "destination": "https://utmhzsooxwyfbpzixfkg.supabase.co/:path*"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/data/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=60, must-revalidate"
+        }
+      ]
+    }
+  ]
+}
