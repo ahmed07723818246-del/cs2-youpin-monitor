@@ -574,7 +574,7 @@ def load_yyyp_price_history() -> dict[str, dict[str, float]]:
     return out
 
 
-def save_yyyp_price_history(hist_map: dict[str, dict[str, float]], keep_days: int = 12) -> None:
+def save_yyyp_price_history(hist_map: dict[str, dict[str, float]], keep_days: int = 16) -> None:
     cutoff = (now_bj().date() - datetime.timedelta(days=keep_days)).isoformat()
     cleaned: dict[str, dict[str, float]] = {}
     for cid, dmap in hist_map.items():
@@ -593,6 +593,30 @@ def record_yyyp_price(hist_map: dict[str, dict[str, float]], cid: str, date_str:
     p = round2(price)
     if cid and date_str and p > 0:
         hist_map.setdefault(str(cid), {})[date_str] = p
+
+
+def resolve_real_yyyp_7d_price(
+    cid: str,
+    yyyp_hist: dict[str, dict[str, float]] | None,
+    t_str: str,
+) -> tuple[float | None, str]:
+    """
+    从悠悠有品真实底价库查询 7 天前底价（对应 CS2 7天交易冷却周期）。
+    优先取精确 7 天前日期，若当日漏扫则仅允许 ±1 天（第 6 或第 8 天）；建库未满 7 天时返回 (None, "") 留空。
+    """
+    if not yyyp_hist or cid not in yyyp_hist:
+        return None, ""
+    try:
+        t_date = datetime.date.fromisoformat(t_str)
+    except ValueError:
+        t_date = now_bj().date()
+    dmap = yyyp_hist[cid]
+    for offset in (7, 8, 6):
+        cand_d = (t_date - datetime.timedelta(days=offset)).isoformat()
+        pv = round2(dmap.get(cand_d) or 0)
+        if pv > 0:
+            return pv, cand_d
+    return None, ""
 
 
 def extract_official_yyyp_prev(g: dict[str, Any], today_sell: float) -> float | None:
@@ -757,11 +781,13 @@ def normalize_csqaq_item(
     history.append(today_pt)
     history = history[-MAX_HISTORY_DAYS:]
 
+    price_7d_ago, date_7d_ago = resolve_real_yyyp_7d_price(gid, yyyp_hist, t_str)
+
     yyyp_id = _safe_int_val(g.get("yyyp_id"))
     if not yyyp_id and prev_item:
         yyyp_id = _safe_int_val(prev_item.get("yyypId"))
 
-    return {
+    item_out: dict[str, Any] = {
         "id": item_id,
         "name": name,
         "wear": wear or "无涂装",
@@ -769,6 +795,7 @@ def normalize_csqaq_item(
         "csqaqId": gid,
         "yyypId": yyyp_id if yyyp_id and yyyp_id > 0 else None,
         "prevSource": prev_source,
+        "price7dAgo": price_7d_ago,
         "category": cat,
         "weapon": weapon,
         "stattrak": stattrak,
@@ -782,6 +809,9 @@ def normalize_csqaq_item(
         "dailyLease": lease,
         "history": history,
     }
+    if date_7d_ago:
+        item_out["price7dDate"] = date_7d_ago
+    return item_out
 
 
 def _safe_int_val(val: Any) -> int | None:

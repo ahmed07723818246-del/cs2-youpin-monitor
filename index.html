@@ -522,6 +522,7 @@
                 <th class="text-center" style="width:52px;">排名</th>
                 <th>饰品名称 / 磨损 / 属性</th>
                 <th class="hide-md">品类</th>
+                <th class="text-right hide-md" title="CS2 交易冷却周期为 7 天：本系统真实底价库实录的 7 天前悠悠有品底价与 7 日涨跌幅（建库未满 7 天暂留空）">7天前参考价</th>
                 <th class="text-right hide-sm" title="本系统实录的悠悠有品昨日在售底价（严格按悠悠有品自身价格对比，不混入 BUFF/Steam 涨跌幅）">悠悠昨日底价</th>
                 <th class="text-right">悠悠今日底价</th>
                 <th class="text-right">日涨跌幅 / 涨跌额</th>
@@ -532,7 +533,7 @@
               </tr>
             </thead>
             <tbody id="top50Body" class="tabular">
-              <tr><td colspan="10" class="text-center muted" style="padding:36px;">正在加载行情数据...</td></tr>
+              <tr><td colspan="11" class="text-center muted" style="padding:36px;">正在加载行情数据...</td></tr>
             </tbody>
           </table>
         </div>
@@ -1841,7 +1842,7 @@
       const watchedSet = getWatchedCsqaqIdSet();
       const tbody = document.getElementById('top50Body');
       if (ranked.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="10" class="text-center muted" style="padding:36px;">当前筛选条件下暂无匹配饰品</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="11" class="text-center muted" style="padding:36px;">当前筛选条件下暂无匹配饰品</td></tr>`;
         return;
       }
 
@@ -1878,6 +1879,7 @@
               </div>
             </td>
             <td class="hide-md muted">${esc(item.category)}</td>
+            <td class="text-right hide-md">${formatPrice7dHtml(item, st)}</td>
             <td class="text-right hide-sm muted">${fmtMoney(st.prev.youpinSell)}</td>
             <td class="text-right" style="font-weight:700;">${fmtMoney(st.latest.youpinSell)}</td>
             <td class="text-right ${deltaClass(st.delta)}">
@@ -1898,6 +1900,50 @@
           </tr>
         `;
       }).join('');
+    }
+
+    function getPrice7dInfo(item, st) {
+      let p7 = (typeof item.price7dAgo === 'number' && item.price7dAgo > 0) ? item.price7dAgo : null;
+      let d7 = item.price7dDate || '';
+      if (!p7 && Array.isArray(item.history) && item.history.length >= 2 && st && st.latest && st.latest.date) {
+        const latestMs = Date.parse(st.latest.date);
+        if (!Number.isNaN(latestMs)) {
+          let bestDiff = Infinity;
+          for (const pt of item.history) {
+            const ptMs = Date.parse(pt.date || '');
+            if (Number.isNaN(ptMs)) continue;
+            const daysAgo = Math.round((latestMs - ptMs) / 86400000);
+            if (daysAgo >= 6 && daysAgo <= 8 && pt.youpinSell > 0) {
+              const dist = Math.abs(daysAgo - 7);
+              if (dist < bestDiff) {
+                bestDiff = dist;
+                p7 = Number(pt.youpinSell);
+                d7 = pt.date || '';
+              }
+            }
+          }
+        }
+      }
+      if (!(p7 > 0)) return null;
+      const curr = st && st.latest ? Number(st.latest.youpinSell || 0) : 0;
+      const delta7 = curr > 0 ? round2(curr - p7) : 0;
+      const pct7 = curr > 0 ? (delta7 / p7) * 100 : 0;
+      return { price: p7, date: d7, delta: delta7, pct: pct7 };
+    }
+
+    function formatPrice7dHtml(item, st) {
+      const info = getPrice7dInfo(item, st);
+      if (!info) {
+        return `<span class="muted" title="真实悠悠底价库累计满 7 天后自动显示（当前建库中）">--</span>`;
+      }
+      const sgn = info.pct > 0 ? '+' : '';
+      const tip = `${info.date ? info.date + ' ' : '7天前'}悠悠实录底价 ${fmtMoney(info.price)}（7日变动 ${sgn}${fmtMoney(info.delta)} / ${sgn}${info.pct.toFixed(2)}%）`;
+      return `
+        <div title="${esc(tip)}">
+          <div class="muted">${fmtMoney(info.price)}</div>
+          <div class="${deltaClass(info.delta)}" style="font-size:11px;font-weight:600;">${sgn}${info.pct.toFixed(1)}%</div>
+        </div>
+      `;
     }
 
     // ==================== 站内极速搜索并一键加入个人云端自选（支持 7,700+ 全网饰品） ====================
@@ -2327,13 +2373,23 @@
         : `<div style="margin-bottom:12px;padding:9px 12px;border-radius:10px;border:1px solid var(--live-border);background:var(--live-bg);color:var(--live);font-size:12px;">
              <strong>✅ 流动性与价差正常：</strong>未发现明显虚标特征（在售 ${item.sellNum || '--'} 件${typeof item.buyNum === 'number' ? ' / 求购 ' + item.buyNum + ' 单' : ''}）
            </div>`;
+      const p7Info = getPrice7dInfo(item, st);
+      const p7ValHtml = p7Info ? fmtMoney(p7Info.price) : '--';
+      const p7SubHtml = p7Info
+        ? `<div class="${deltaClass(p7Info.delta)}" style="font-size:12px;">7日 ${p7Info.pct > 0 ? '+' : ''}${p7Info.pct.toFixed(2)}%</div>`
+        : `<div class="muted" style="font-size:12px;">建库满7天后显示</div>`;
       document.getElementById('dmBody').innerHTML = `
         ${riskBanner}
         <div class="stat-strip tabular">
           <div class="stat-box">
             <div class="kpi-label">悠悠今日底价</div>
             <div style="font-size:16px;font-weight:700;margin-top:4px;">${fmtMoney(st.latest.youpinSell)}</div>
-            <div class="${deltaClass(st.delta)}" style="font-size:12px;">${sgn}${fmtMoney(st.delta)} (${sgn}${st.pct.toFixed(2)}%)</div>
+            <div class="${deltaClass(st.delta)}" style="font-size:12px;">较昨 ${sgn}${fmtMoney(st.delta)} (${sgn}${st.pct.toFixed(2)}%)</div>
+          </div>
+          <div class="stat-box">
+            <div class="kpi-label">7天前参考价</div>
+            <div style="font-size:16px;font-weight:700;margin-top:4px;">${p7ValHtml}</div>
+            ${p7SubHtml}
           </div>
           <div class="stat-box">
             <div class="kpi-label">近 7 天成交 (Steam)</div>
@@ -2401,13 +2457,17 @@
     function exportCurrentCSV() {
       const ranked = getFilteredTop50();
       const mapTitle = { gainers: '涨幅Top50', losers: '跌幅Top50', amount: '涨跌额Top50', volatile: '振幅Top50' };
-      const headers = ['排名', '饰品名称', '磨损', '数据来源', '品类', '昨日参考价(¥)', '悠悠今日底价(¥)', '日涨跌幅(%)', '日涨跌额(¥)', '近7天成交量(Steam)', '在售数量', '求购数量', '虚标风险'];
-      const rows = ranked.map(({ item, st }, idx) => [
-        idx + 1, `"${item.name}"`, `"${item.wear}"`, `"${st.latest.source || '演示'}"`, `"${item.category}"`,
-        st.prev.youpinSell, st.latest.youpinSell, st.pct.toFixed(2), st.delta,
-        typeof item.vol7d === 'number' ? item.vol7d : '', item.sellNum || 0, item.buyNum || 0,
-        `"${getFakeAskReasons(item, st).join('；') || '正常'}"`
-      ].join(','));
+      const headers = ['排名', '饰品名称', '磨损', '数据来源', '品类', '7天前参考价(¥)', '7日涨跌幅(%)', '悠悠昨日底价(¥)', '悠悠今日底价(¥)', '日涨跌幅(%)', '日涨跌额(¥)', '近7天成交量(Steam)', '在售数量', '求购数量', '虚标风险'];
+      const rows = ranked.map(({ item, st }, idx) => {
+        const p7 = getPrice7dInfo(item, st);
+        return [
+          idx + 1, `"${item.name}"`, `"${item.wear}"`, `"${st.latest.source || '演示'}"`, `"${item.category}"`,
+          p7 ? p7.price : '', p7 ? p7.pct.toFixed(2) : '',
+          st.prev.youpinSell, st.latest.youpinSell, st.pct.toFixed(2), st.delta,
+          typeof item.vol7d === 'number' ? item.vol7d : '', item.sellNum || 0, item.buyNum || 0,
+          `"${getFakeAskReasons(item, st).join('；') || '正常'}"`
+        ].join(',');
+      });
       const blob = new Blob(['\uFEFF' + [headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -2496,7 +2556,7 @@
         if (manual) {
           showToast(`刷新失败：${err.message}，请稍后再试`);
         } else {
-          document.getElementById('top50Body').innerHTML = `<tr><td colspan="10" class="text-center muted" style="padding:36px;">加载数据失败：${esc(err.message)}</td></tr>`;
+          document.getElementById('top50Body').innerHTML = `<tr><td colspan="11" class="text-center muted" style="padding:36px;">加载数据失败：${esc(err.message)}</td></tr>`;
         }
       } finally {
         isCloudReloading = false;
