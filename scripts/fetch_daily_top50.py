@@ -89,6 +89,7 @@ WATCHLIST_FILE = DATA_DIR / "watchlist.json"
 CATALOG_FILE = DATA_DIR / "catalog.json"
 VOLUME_CACHE_FILE = DATA_DIR / "volume_cache.json"
 YYYP_ID_MAP_FILE = DATA_DIR / "yyyp_id_map.json"
+YYYP_PRICE_HISTORY_FILE = DATA_DIR / "yyyp_price_history.json"
 STICKER_PRICES_FILE = DATA_DIR / "sticker_prices.json"
 
 # 油猴脚本快捷跳转覆盖的 10 把热门枪
@@ -551,16 +552,134 @@ def fetch_csqaq_rank_batch(
     return matched_msg, rows_out
 
 
+def load_yyyp_price_history() -> dict[str, dict[str, float]]:
+    """读取持久化的悠悠有品每日真实底价历史库 data/yyyp_price_history.json（{csqaq_id: {YYYY-MM-DD: yyyp_sell_price}}）。"""
+    out: dict[str, dict[str, float]] = {}
+    if YYYP_PRICE_HISTORY_FILE.exists():
+        try:
+            raw = json.loads(YYYP_PRICE_HISTORY_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for cid, dmap in raw.items():
+                    if not cid or not isinstance(dmap, dict):
+                        continue
+                    cleaned = {}
+                    for d, p in dmap.items():
+                        pv = round2(p)
+                        if d and pv > 0:
+                            cleaned[str(d)] = pv
+                    if cleaned:
+                        out[str(cid)] = cleaned
+        except Exception:
+            pass
+    return out
+
+
+def save_yyyp_price_history(hist_map: dict[str, dict[str, float]], keep_days: int = 12) -> None:
+    cutoff = (now_bj().date() - datetime.timedelta(days=keep_days)).isoformat()
+    cleaned: dict[str, dict[str, float]] = {}
+    for cid, dmap in hist_map.items():
+        if not isinstance(dmap, dict):
+            continue
+        sub = {d: round2(p) for d, p in sorted(dmap.items()) if d >= cutoff and round2(p) > 0}
+        if sub:
+            cleaned[str(cid)] = sub
+    YYYP_PRICE_HISTORY_FILE.write_text(
+        json.dumps(cleaned, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+
+
+def record_yyyp_price(hist_map: dict[str, dict[str, float]], cid: str, date_str: str, price: float) -> None:
+    p = round2(price)
+    if cid and date_str and p > 0:
+        hist_map.setdefault(str(cid), {})[date_str] = p
+
+
+def extract_official_yyyp_prev(g: dict[str, Any], today_sell: float) -> float | None:
+    """仅从 CSQAQ 明确标注为悠悠有品的字段（yyyp_sell_price_1 / yyyp_sell_price_rate_1）计算昨日悠悠价，绝不混用 BUFF 的 sell_price_rate_1。"""
+    diff1 = g.get("yyyp_sell_price_1")
+    if diff1 is not None and str(diff1).strip() != "":
+        try:
+            prev = round2(today_sell - float(diff1))
+            if prev > 0:
+                return prev
+        except (TypeError, ValueError):
+            pass
+    rate1 = g.get("yyyp_sell_price_rate_1")
+    if rate1 is not None and str(rate1).strip() != "":
+        try:
+            r = float(rate1)
+            if (1.0 + r / 100.0) > 0.05:
+                prev = round2(today_sell / (1.0 + r / 100.0))
+                if prev > 0:
+                    return prev
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def resolve_real_yyyp_prev_price(
+    g: dict[str, Any],
+    cid: str,
+    today_sell: float,
+    yyyp_hist: dict[str, dict[str, float]] | None,
+    prev_item: dict[str, Any] | None,
+    t_str: str,
+    y_str: str,
+) -> tuple[float, str, str]:
+    """
+    严格按「悠悠有品自身价格」确定昨日底价（彻底隔绝 BUFF / Steam 涨跌幅污染）：
+    1. 官方悠悠字段 yyyp_sell_price_1 / yyyp_sell_price_rate_1（/api/v1/info/good 返回）
+    2. 本地持久化的悠悠有品昨日实录底价 data/yyyp_price_history.json（y_str 或最近 3 天内前一日）
+    3. 既有 latest.json 中带 yyyp_real / yyyp_api 标记的前一日历史价
+    4. 新收录且无悠悠昨日记录时，返回今日价（0% 变动），今日起记入历史库，绝不用 BUFF 涨跌幅伪造！
+    """
+    # 1. 官方悠悠 1日差值 / 涨跌幅字段
+    api_prev = extract_official_yyyp_prev(g, today_sell)
+    if api_prev is not None:
+        if yyyp_hist is not None:
+            record_yyyp_price(yyyp_hist, cid, y_str, api_prev)
+        return api_prev, y_str, "yyyp_api"
+
+    # 2. 持久化悠悠有品每日真实底价历史库
+    if yyyp_hist and cid in yyyp_hist:
+        dmap = yyyp_hist[cid]
+        if y_str in dmap and dmap[y_str] > 0:
+            return round2(dmap[y_str]), y_str, "yyyp_real"
+        cutoff_3d = (now_bj().date() - datetime.timedelta(days=3)).isoformat()
+        prior_dates = sorted(d for d in dmap if cutoff_3d <= d < t_str and dmap[d] > 0)
+        if prior_dates:
+            best_d = prior_dates[-1]
+            return round2(dmap[best_d]), best_d, "yyyp_real"
+
+    # 3. 历史 latest.json 中已验证的悠悠昨日记录（跳过旧版 BUFF 反推记录）
+    if prev_item and prev_item.get("prevSource") in ("yyyp_real", "yyyp_api"):
+        for pt in reversed(prev_item.get("history") or []):
+            pd = str(pt.get("date") or "")
+            pp = round2(pt.get("youpinSell") or 0)
+            if pd and pd < t_str and pp > 0:
+                return pp, pd, "yyyp_real"
+
+    # 4. 首次见到且无官方悠悠昨日价：不拿 BUFF 涨跌幅硬套，置为今日价等待次日真实对比
+    return today_sell, y_str, "new_today"
+
+
 def normalize_csqaq_item(
     g: dict[str, Any],
     existing_by_id: dict[str, dict[str, Any]],
     t_str: str,
     y_str: str,
     forced_cat: str | None = None,
+    yyyp_hist: dict[str, dict[str, float]] | None = None,
+    require_yyyp: bool = True,
 ) -> dict[str, Any] | None:
-    sell = round2(g.get("yyyp_sell_price") or g.get("buff_sell_price") or g.get("sell_price") or 0)
-    sell_num = int(g.get("yyyp_sell_num") or g.get("buff_sell_num") or 0)
-    buy_num = int(g.get("yyyp_buy_num") or g.get("buff_buy_num") or 0)
+    raw_yyyp = round2(g.get("yyyp_sell_price") or 0)
+    if require_yyyp:
+        sell = raw_yyyp
+    else:
+        sell = raw_yyyp or round2(g.get("buff_sell_price") or g.get("sell_price") or 0)
+    sell_num = int(g.get("yyyp_sell_num") or 0) if raw_yyyp > 0 else int(g.get("buff_sell_num") or 0)
+    buy_num = int(g.get("yyyp_buy_num") or 0) if raw_yyyp > 0 else int(g.get("buff_buy_num") or 0)
     rank_num = int(g.get("rank_num") or 0)
     if sell <= 0:
         return None
@@ -573,6 +692,10 @@ def normalize_csqaq_item(
     if not name:
         return None
 
+    # 将今日真实悠悠有品在售底价记入每日历史库（仅记录真实 yyyp_sell_price）
+    if yyyp_hist is not None and raw_yyyp > 0:
+        record_yyyp_price(yyyp_hist, gid, t_str, raw_yyyp)
+
     wear = str(g.get("exterior_localized_name") or "").strip()
     if not wear and "(" in name and ")" in name:
         wear = name.split("(")[-1].rstrip(")").strip()
@@ -582,8 +705,11 @@ def normalize_csqaq_item(
     stattrak = infer_stattrak(name, str(g.get("quality_localized_name") or ""))
     weapon = infer_weapon(name)
 
-    rate = extract_row_rate(g)
-    prev_sell = round2(sell / (1 + rate / 100.0)) if (1 + rate / 100.0) > 0.05 else sell
+    prev_item = existing_by_id.get(item_id)
+    prev_sell, prev_date, prev_source = resolve_real_yyyp_prev_price(
+        g, gid, sell, yyyp_hist, prev_item, t_str, y_str
+    )
+
     buy = round2(g.get("yyyp_buy_price") or g.get("buff_buy_price") or sell * 0.94)
     buff = round2(g.get("buff_sell_price") or sell)
     steam = round2(g.get("steam_sell_price") or sell * 1.3)
@@ -592,17 +718,33 @@ def normalize_csqaq_item(
     raw_vol1d = g.get("turnover_number")
     vol1d = int(round(float(raw_vol1d))) if raw_vol1d is not None and str(raw_vol1d).strip() != "" else None
 
-    prev_item = existing_by_id.get(item_id)
-    history = list(prev_item.get("history", [])) if prev_item else []
+    # 基于真实悠悠每日历史库构建干净的多日走势（彻底清除旧版 BUFF 伪造的昨日价）
+    history: list[dict[str, Any]] = []
+    if yyyp_hist and gid in yyyp_hist:
+        prior_days = sorted(d for d in yyyp_hist[gid] if d < t_str and yyyp_hist[gid][d] > 0)[-(MAX_HISTORY_DAYS - 1):]
+        for pd in prior_days:
+            pp = round2(yyyp_hist[gid][pd])
+            history.append({
+                "date": pd,
+                "youpinSell": pp,
+                "youpinBuy": round2(pp * 0.94),
+                "buffSell": buff,
+                "steamSell": steam,
+                "source": "CSQAQ",
+            })
+
     if not history:
         history.append({
-            "date": y_str,
+            "date": prev_date,
             "youpinSell": prev_sell,
             "youpinBuy": round2(prev_sell * 0.94),
             "buffSell": buff,
             "steamSell": steam,
             "source": "CSQAQ",
         })
+    elif history[-1]["date"] == prev_date:
+        history[-1]["youpinSell"] = prev_sell
+        history[-1]["youpinBuy"] = round2(prev_sell * 0.94)
 
     today_pt = {
         "date": t_str,
@@ -612,14 +754,8 @@ def normalize_csqaq_item(
         "steamSell": steam,
         "source": "CSQAQ",
     }
-    if history and history[-1]["date"] == t_str:
-        history[-1] = today_pt
-    else:
-        history.append(today_pt)
+    history.append(today_pt)
     history = history[-MAX_HISTORY_DAYS:]
-
-    if len(history) >= 2 and history[-2]["date"] == y_str:
-        history[-2]["youpinSell"] = prev_sell
 
     yyyp_id = _safe_int_val(g.get("yyyp_id"))
     if not yyyp_id and prev_item:
@@ -632,6 +768,7 @@ def normalize_csqaq_item(
         "hashName": hash_name,
         "csqaqId": gid,
         "yyypId": yyyp_id if yyyp_id and yyyp_id > 0 else None,
+        "prevSource": prev_source,
         "category": cat,
         "weapon": weapon,
         "stattrak": stattrak,
@@ -1239,17 +1376,19 @@ def enrich_yyyp_ids(
     records: list[dict[str, Any]],
     watchlist_items: list[dict[str, Any]],
     max_single_fetch: int = MAX_YYYP_ID_FETCH,
+    yyyp_hist: dict[str, dict[str, float]] | None = None,
 ) -> tuple[int, int]:
-    """为饰品回填悠悠有品真实 templateId（yyyp_id），让前端能一键直达悠悠官网对应商品页。"""
+    """为饰品回填悠悠有品真实 templateId（yyyp_id），同时顺手回收官方 yyyp_sell_price_1 补齐昨日悠悠底价。"""
     id_map = load_yyyp_id_map()
     all_items = records + watchlist_items
-
-    # 先回收已存在的 yyypId（例如由 fetch_csqaq_single_good 拉回的自选饰品）
+    by_cid_items: dict[str, list[dict[str, Any]]] = {}
     for it in all_items:
         cid = str(it.get("csqaqId") or "").strip()
-        yid = _safe_int_val(it.get("yyypId"))
-        if cid and yid and yid > 0:
-            id_map[cid] = yid
+        if cid:
+            by_cid_items.setdefault(cid, []).append(it)
+            yid = _safe_int_val(it.get("yyypId"))
+            if yid and yid > 0:
+                id_map[cid] = yid
 
     # 1. 尝试利用 CSQAQ /api/v1/info/exchange_detail 批量接口快速收割一批 yyyp_id（每次只需 ~1 秒）
     bulk_added = 0
@@ -1331,7 +1470,9 @@ def enrich_yyyp_ids(
             if idx_i < len(b):
                 _enqueue([b[idx_i]])
 
+    y_str = (now_bj().date() - datetime.timedelta(days=1)).isoformat()
     single_added = 0
+    prev_backfilled = 0
     consecutive_errors = 0
     start_ts = time.monotonic()
     for cid in priority_cids[:max_single_fetch]:
@@ -1354,6 +1495,19 @@ def enrich_yyyp_ids(
                 if yid and yid > 0:
                     id_map[cid] = yid
                     single_added += 1
+                # 顺手利用单品详情返回的官方悠悠昨日变动，补齐昨日悠悠底价
+                curr_yy = round2(info.get("yyyp_sell_price") or 0)
+                if curr_yy > 0:
+                    api_prev = extract_official_yyyp_prev(info, curr_yy)
+                    if api_prev is not None:
+                        if yyyp_hist is not None:
+                            record_yyyp_price(yyyp_hist, cid, y_str, api_prev)
+                        for it in by_cid_items.get(cid, []):
+                            if it.get("prevSource") == "new_today" and len(it.get("history") or []) >= 2:
+                                it["history"][-2]["youpinSell"] = api_prev
+                                it["history"][-2]["youpinBuy"] = round2(api_prev * 0.94)
+                                it["prevSource"] = "yyyp_api"
+                                prev_backfilled += 1
             consecutive_errors = 0
         except Exception as exc:
             consecutive_errors += 1
@@ -1371,7 +1525,7 @@ def enrich_yyyp_ids(
             it["yyypId"] = id_map[cid]
             covered += 1
 
-    print(f"[CSQAQ] 悠悠有品商品直达 ID(yyyp_id) 同步完成：本轮批量+{bulk_added} / 单品+{single_added} | 缓存总计={len(id_map)} | 当前池已覆盖={covered}/{len(all_items)}")
+    print(f"[CSQAQ] 悠悠有品商品直达 ID(yyyp_id) 同步完成：本轮批量+{bulk_added} / 单品+{single_added} / 顺手补齐悠悠昨日价+{prev_backfilled} | 缓存总计={len(id_map)} | 当前池已覆盖={covered}/{len(all_items)}")
     return covered, len(id_map)
 
 
@@ -1392,7 +1546,7 @@ def fetch_csqaq_single_good(
         return None
     t_str = today_str()
     y_str = (now_bj().date() - datetime.timedelta(days=1)).isoformat()
-    item = normalize_csqaq_item(info, existing_by_id, t_str, y_str)
+    item = normalize_csqaq_item(info, existing_by_id, t_str, y_str, require_yyyp=False)
     if item:
         res = fetch_csqaq_7d_volume_chart(headers, str(csqaq_id))
         if res is not None:
@@ -1574,6 +1728,7 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
 
     t_str = today_str()
     y_str = (now_bj().date() - datetime.timedelta(days=1)).isoformat()
+    yyyp_hist = load_yyyp_price_history()
     by_id: dict[str, dict[str, Any]] = {}
 
     for forced_cat, g in tagged_rows:
@@ -1585,21 +1740,53 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
             if forced_cat and by_id[item_id]["category"] != forced_cat:
                 by_id[item_id]["category"] = forced_cat
             continue
-        norm = normalize_csqaq_item(g, existing_by_id, t_str, y_str, forced_cat=forced_cat)
+        norm = normalize_csqaq_item(g, existing_by_id, t_str, y_str, forced_cat=forced_cat, yyyp_hist=yyyp_hist, require_yyyp=True)
         if norm:
             by_id[item_id] = norm
 
     # 3. 同步拉取本地 watchlist.json 与 Supabase 多用户云端自选清单中的自定义饰品（支持不在 Top 50 里的任意饰品！）
     cloud_watchlist = fetch_cloud_watchlist(headers, by_id, existing_by_id)
     sb_watched_items = fetch_supabase_multiuser_watchlist(headers, by_id, existing_by_id)
+    for w_it in cloud_watchlist + sb_watched_items:
+        w_cid = str(w_it.get("csqaqId") or "")
+        w_hist = w_it.get("history") or []
+        if w_cid and w_hist:
+            record_yyyp_price(yyyp_hist, w_cid, t_str, w_hist[-1].get("youpinSell") or 0)
 
     raw_records = list(by_id.values())
 
-    # 4. 全品类 Steam 成交量扫榜回填（用于近7天成交量展示、防虚标筛选与高价印花/10大热门枪数据采集）
+    # 4. 全品类 Steam 成交量扫榜回填（用于近7天成交量展示、防虚标筛选，并同时并入全网活跃悠悠有品饰品，避免漏掉悠悠独涨/独跌饰品）
     exact_vol_cnt, est_vol_cnt, swept_rows = enrich_7d_volumes(headers, raw_records, cloud_watchlist + sb_watched_items)
 
-    # 4.2 回填悠悠有品真实 templateId（yyyp_id），确保自选监控与涨跌 Top 50 能一键直达悠悠官网对应商品页
-    yyyp_covered, yyyp_total = enrich_yyyp_ids(headers, raw_records, cloud_watchlist + sb_watched_items)
+    # 4.1 将全品类扫榜拉到的活跃悠悠饰品也记入悠悠历史库并并入候选池，按真实悠悠昨日价计算涨跌幅！
+    vol_cache = load_volume_cache()
+    swept_added = 0
+    for gid, g in swept_rows.items():
+        raw_yy = round2(g.get("yyyp_sell_price") or 0)
+        if raw_yy <= 0:
+            continue
+        record_yyyp_price(yyyp_hist, gid, t_str, raw_yy)
+        item_id = f"csqaq_{gid}"
+        if item_id in by_id:
+            continue
+        norm = normalize_csqaq_item(g, existing_by_id, t_str, y_str, forced_cat=None, yyyp_hist=yyyp_hist, require_yyyp=True)
+        if norm:
+            v1_raw = _safe_int_val(g.get("turnover_number"))
+            norm["vol1d"] = v1_raw if v1_raw is not None else 0
+            norm["vol7d"] = _calc_vol7d_from_cache(gid, vol_cache, fallback_vol1d=v1_raw)
+            norm["vol7dSource"] = "exact" if len((vol_cache.get(gid) or {}).get("daily") or {}) >= 4 else "est"
+            by_id[item_id] = norm
+            swept_added += 1
+
+    raw_records = list(by_id.values())
+    real_prev_cnt = sum(1 for r in raw_records if r.get("prevSource") in ("yyyp_real", "yyyp_api"))
+    print(f"[CSQAQ] 悠悠有品真实昨日价校准完成：并入活跃扫榜+{swept_added}件 | 总候选={len(raw_records)}件 | 已验证悠悠昨日价={real_prev_cnt}/{len(raw_records)}件")
+
+    # 4.2 回填悠悠有品真实 templateId（yyyp_id）并顺手用官方 yyyp_sell_price_1 补齐昨日价
+    yyyp_covered, yyyp_total = enrich_yyyp_ids(headers, raw_records, cloud_watchlist + sb_watched_items, yyyp_hist=yyyp_hist)
+
+    # 4.25 持久化今日所有饰品的真实悠悠有品在售底价（供明日精准对比，绝不混用 BUFF 涨跌幅）
+    save_yyyp_price_history(yyyp_hist)
 
     # 4.3 生成供浏览器油猴脚本使用的实时印花价目表 data/sticker_prices.json
     build_and_save_sticker_prices(raw_records, swept_rows, cloud_watchlist + sb_watched_items)
@@ -1618,7 +1805,7 @@ def fetch_csqaq_real(api_token: str, existing_by_id: dict[str, dict[str, Any]]) 
         cat_counts[r["category"]] = cat_counts.get(r["category"], 0) + 1
         st_counts[r["stattrak"]] = st_counts.get(r["stattrak"], 0) + 1
 
-    scope_desc = f"全市场深度扫描 {len(raw_records)} 件（精选入库 {len(records)} 件）· 8大品类区分普通/暗金 + 过滤虚标与成交量筛选满 50 保底"
+    scope_desc = f"全市场深度扫描 {len(raw_records)} 件（精选入库 {len(records)} 件 · 严格按悠悠有品自身昨/今底价对比）· 8大品类区分普通/暗金满 50 保底"
     print(f"[CSQAQ] 深度抓取完成：扫描 {len(raw_records)} 件 -> 入库 {len(records)} 件 | 分类={cat_counts} | 计数器={st_counts} | 成交量(累计={exact_vol_cnt}/24h估算={est_vol_cnt}) | 悠悠直达ID(池={yyyp_covered}/总缓存={yyyp_total}) | 多用户自选={len(sb_watched_items)} | 词典总计={catalog_total}")
     return records, cloud_watchlist, len(raw_records), scope_desc
 
